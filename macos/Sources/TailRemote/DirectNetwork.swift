@@ -6,7 +6,7 @@ struct DirectNetworkConfig: Equatable, Sendable {
     static let defaultPort: UInt16 = 7444
 
     static func isValidPort(_ port: Int) -> Bool {
-        (1024...65535).contains(port) && port != Int(TSAccess.localPort) && port != TSAccess.remotePort
+        (1024...65535).contains(port) && port != 17581 && port != Int(TSAccess.localPort) && port != TSAccess.remotePort
     }
 
     static func isValidPort(_ port: UInt16) -> Bool {
@@ -41,7 +41,7 @@ struct DirectNetworkConfig: Equatable, Sendable {
 
     static func generateToken() -> String {
         var bytes = [UInt8](repeating: 0, count: shortTokenLength)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {return ""}
         var chars = [UInt8]()
         chars.reserveCapacity(shortTokenLength)
         for b in bytes {
@@ -251,6 +251,15 @@ enum DirectNetwork {
         ip.hasPrefix("169.254.")
     }
 
+    static func isPrivatePeer(_ raw: String) -> Bool {
+        let ip = normalizeMappedIPv4(raw)
+        let octets = ip.split(separator:".").compactMap{UInt8($0)}
+        guard octets.count == 4, octets.map({String($0)}).joined(separator:".") == ip else {return false}
+        let a=octets[0], b=octets[1]
+        return a==10 || a==127 || (a==192 && b==168) || (a==172 && (16...31).contains(b))
+            || (a==100 && (64...127).contains(b)) || (a==169 && b==254)
+    }
+
     static func isExcludedIPv4(_ ip: String) -> Bool {
         ip.hasPrefix("127.") ||
         isLinkLocalIPv4(ip) ||
@@ -408,13 +417,17 @@ enum SettingsStore {
             return URL(fileURLWithPath: override)
         }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appending(path: "TailRemote/settings.json")
+        return support.appending(path: "TailRemoteHeadscale/settings.json")
     }
 
     static func loadDirectNetwork(
         from url: URL = defaultURL,
         tailscaleInstalled: () -> Bool = { TSAccess.isInstalled() }
     ) -> DirectNetworkConfig {
+        if HeadscaleSecrets.production && url == defaultURL {
+            do { return try HeadscaleSecrets.config() }
+            catch { NSLog("TailRemote · Headscale: %@",error.localizedDescription); return DirectNetworkConfig() }
+        }
         let root = readDictionary(from: url)
         if let sub = root["directNetwork"] as? [String: Any] {
             if var decoded = DirectNetworkConfig(dictionary: sub) {
@@ -432,6 +445,10 @@ enum SettingsStore {
     }
 
     static func saveDirectNetwork(_ config: DirectNetworkConfig, to url: URL = defaultURL) throws {
+        if HeadscaleSecrets.production && url == defaultURL {
+            try HeadscaleSecrets.save(config)
+            return
+        }
         try update(at: url) { root in
             root["directNetwork"] = config.dictionary
         }
@@ -611,12 +628,21 @@ enum LocalKeyStore {
         guard isValidKey(key) else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
         }
+        if HeadscaleSecrets.production && url == defaultURL {
+            try HeadscaleSecrets.set(.management,Data(key.utf8))
+            return
+        }
         let lockFD = try acquireLock(for: url, createDir: true)
         defer { releaseLock(lockFD) }
         try writeAtomicPrivateFile(Data((key + "\n").utf8), to: url)
     }
 
     static func read(from url: URL = defaultURL) -> String? {
+        if HeadscaleSecrets.production && url == defaultURL {
+            guard let bytes = try? HeadscaleSecrets.data(.management),
+                  let key = String(data:bytes,encoding:.utf8),isValidKey(key) else {return nil}
+            return key
+        }
         let uid = geteuid()
         let dir = url.deletingLastPathComponent()
         var dst = stat()
@@ -656,6 +682,10 @@ enum LocalKeyStore {
     }
 
     static func remove(at url: URL = defaultURL, matching expectedKey: String? = nil) {
+        if HeadscaleSecrets.production && url == defaultURL {
+            HeadscaleSecrets.removeManagementKey(ifMatching:expectedKey)
+            return
+        }
         guard let lockFD = try? acquireLock(for: url, createDir: false) else { return }
         defer { releaseLock(lockFD) }
         if let expectedKey {

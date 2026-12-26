@@ -102,7 +102,7 @@ final class AppUpdater {
     }
 
     var currentVersion: String {
-        cachedInitialVersion ?? "dev"
+        cachedInitialVersion ?? Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "dev"
     }
 
     var availableRelease: UpdateRelease? {
@@ -131,6 +131,10 @@ final class AppUpdater {
         showAlerts: Bool = true,
         completion: (@MainActor (String?) -> Void)? = nil
     ) {
+        if HeadscaleSecrets.production {
+            completion?("独立版使用本地构建，无法安装官方版更新。")
+            return
+        }
         if manifestCheckInFlight {
             pendingManualAlert = pendingManualAlert || (manual && showAlerts)
             if let completion { checkWaiters.append(completion) }
@@ -311,6 +315,7 @@ final class AppUpdater {
     }
 
     func install(release: UpdateRelease) {
+        guard !HeadscaleSecrets.production else { return }
         let opID = cancelActiveOperation()
         lastAvailableRelease = release
         let target: InstalledAppBundle

@@ -7,7 +7,8 @@ struct DesktopPeer: Sendable, Equatable {
     let available: Bool
     let latencyMs: Int?
     let networkPath: String?
-    let viewing: Bool
+    var viewing: Bool
+    var mesh: MeshEntry? = nil
     let deviceType: String?
     let url: URL?
     let lan: [LANInterface]

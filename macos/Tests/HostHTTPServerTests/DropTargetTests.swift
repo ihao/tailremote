@@ -101,7 +101,7 @@ final class DropTargetTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581",
+            hostHeader: "127.0.0.1:17582",
             query: ["x": "0.5"]
         )
         let badGetResp = await host.handle(badGet)
@@ -116,7 +116,7 @@ final class DropTargetTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581",
+            hostHeader: "127.0.0.1:17582",
             query: ["x": "nan", "y": "0.5"]
         )
         let nanGetResp = await host.handle(nanGet)
@@ -131,7 +131,7 @@ final class DropTargetTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581",
+            hostHeader: "127.0.0.1:17582",
             query: ["x": "0.5", "y": "0.5"]
         )
         let okGetResp = await host.handle(okGet)
@@ -151,7 +151,7 @@ final class DropTargetTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581"
+            hostHeader: "127.0.0.1:17582"
         )
         let okPostResp = await host.handle(okPost)
         XCTAssertEqual(okPostResp.status, 200)

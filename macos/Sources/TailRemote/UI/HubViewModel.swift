@@ -8,6 +8,7 @@ struct HubState: Equatable {
 
     let languageCode: String
     let deviceName: String
+    let meshIP: String?
     let remoteURL: String?
     let networkError: String?
     let displayError: String?
@@ -95,6 +96,7 @@ final class HubViewModel {
     private var batchDepth = 0
     private var pendingChange = false
 
+    var meshIP: String? {didSet {if meshIP != oldValue {notifyChange()}}}
     var deviceName = "" {
         didSet { if deviceName != oldValue { notifyChange() } }
     }
@@ -246,6 +248,7 @@ final class HubViewModel {
         return HubState(
             languageCode: AppLanguage.shared.resolvedCode,
             deviceName: deviceName,
+            meshIP: meshIP,
             remoteURL: remoteURL,
             networkError: networkError,
             displayError: displayError,
@@ -297,7 +300,8 @@ final class HubViewModel {
 
     func refreshLocal(status: PlatformStatusCache.Snapshot? = nil) {
         performBatch {
-            deviceName = Host.current().localizedName ?? "Mac"
+            deviceName = host.mesh?.name ?? Host.current().localizedName ?? "Mac"
+            meshIP = host.mesh?.ip
             remoteURL = host.access?.url.absoluteString
             networkError = host.networkError
             displayError = host.displayError
@@ -319,15 +323,15 @@ final class HubViewModel {
                 updater.checkIfStale()
             }
             if !directInFlight {
-                directEnabled = host.directConfig.enabled
+                directEnabled = host.directListening
             }
             directPort = host.directConfig.port
             directToken = host.directConfig.token
             directError = host.directError
-            let ifaces = DirectNetwork.interfaces()
+            let ifaces = DirectNetwork.interfaces().filter {DirectNetwork.isPrivatePeer($0.address)}
             directInterfaces = ifaces
             if !ifaces.contains(where: { $0.address == selectedDirectAddress }) {
-                selectedDirectAddress = ifaces.first?.address ?? ""
+                selectedDirectAddress = ifaces.first(where:{$0.address == meshIP})?.address ?? ifaces.first?.address ?? ""
             }
         }
     }
@@ -341,10 +345,6 @@ final class HubViewModel {
         background: Bool = false,
         completion: (@MainActor () -> Void)? = nil
     ) {
-        if background && host.access == nil && directEnabled {
-            completion?()
-            return
-        }
         updater.checkIfStale()
         guard !refreshInFlight else {
             completion?()
@@ -367,6 +367,30 @@ final class HubViewModel {
         let afterSync: @MainActor () -> Void = { [weak self] in
             guard let self else {
                 completion?()
+                return
+            }
+            if let snapshot = self.host.mesh {
+                let previous = Dictionary(uniqueKeysWithValues:self.peers.map{($0.id,$0)})
+                self.performBatch {
+                    self.discoveryError = nil
+                    self.peers = snapshot.peers.map { entry in
+                        if background, let existing=previous[entry.id],var old=existing.mesh {
+                            old.service = .checking
+                            if old == entry {return existing}
+                        }
+                        return entry.desktop
+                    }
+                }
+                self.onPeersUpdated(self.peers)
+                Task { @MainActor in
+                    await MeshDiscovery.probe(snapshot) { entry in
+                        guard self.host.mesh == snapshot, let i=self.peers.firstIndex(where:{$0.id==entry.id}) else {return}
+                        self.peers[i] = entry.desktop
+                        self.onPeersUpdated(self.peers)
+                    }
+                    finish()
+                    if self.host.mesh != snapshot {self.refreshPeers(skipSync:true)}
+                }
                 return
             }
             guard let access = self.host.access else {
@@ -488,6 +512,12 @@ final class HubViewModel {
     }
 
     func rotateDirectToken() {
+        let dialog=NSAlert()
+        dialog.messageText="更换配对码？"
+        dialog.informativeText="当前直连会话将断开，旧的配对链接将失效。"
+        dialog.addButton(withTitle:"取消")
+        dialog.addButton(withTitle:"更换")
+        guard dialog.runModal() == .alertSecondButtonReturn else {return}
         host.updateDirect(rotateToken: true) { [weak self] result in
             if case .failure(let error) = result {
                 NSLog("TailRemote Direct Network: %@", error.localizedDescription)
@@ -509,7 +539,12 @@ final class HubViewModel {
     func copyDirectURL() {
         guard let directShareURL else { return }
         NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(Data(),forType:.init("org.nspasteboard.ConcealedType"))
         NSPasteboard.general.setString(directShareURL, forType: .string)
+        let stamp=NSPasteboard.general.changeCount
+        DispatchQueue.main.asyncAfter(deadline:.now()+60) {
+            if NSPasteboard.general.changeCount == stamp { NSPasteboard.general.clearContents() }
+        }
         directCopied = true
         directCopyResetWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -520,9 +555,9 @@ final class HubViewModel {
     }
 
     func copyPeerURL(_ peer: DesktopPeer) {
-        guard let url = peer.url else { return }
+        guard let text=peer.url?.absoluteString ?? peer.mesh?.ip, !text.isEmpty else {return}
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
         copiedPeerID = peer.id
         peerCopyResetWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -676,6 +711,7 @@ final class HubViewModel {
         peerViewingUpdates[id] = (viewing, viewingEpoch)
         guard let idx = peers.firstIndex(where: { $0.id == id }), peers[idx].viewing != viewing else { return }
         let p = peers[idx]
+        if p.mesh != nil {peers[idx].viewing=viewing;onPeersUpdated(peers);return}
         peers[idx] = DesktopPeer(
             id: p.id, name: p.name, available: p.available,
             latencyMs: p.latencyMs, networkPath: p.networkPath,
@@ -706,7 +742,26 @@ final class HubViewModel {
         host.media.isControlled(by: peerID)
     }
 
+    func explain(_ peer:MeshEntry) {
+        let alert=NSAlert()
+        alert.messageText=peer.name+"  ·  "+peer.service.rawValue
+        switch peer.service{
+        case .offline:alert.informativeText="此设备仍在列表中。连接 Tailscale 后会自动更新。"
+        case .proxy:alert.informativeText="系统代理未绕过该地址。为保护配对信息，未向代理发送请求。"
+        case .visible:alert.informativeText=peer.sameOwner ? "已从 Tailscale 读取此设备。只对同账号的 Mac、Windows 和 Linux 桌面检查远控服务。" : "此设备在你的 VPN 列表中。只检查同账号桌面的远控服务。"
+        default:alert.informativeText="VPN 在线，但未确认 \(peer.ip) 的 TailRemote 服务。请在该设备上打开 TailRemote，开启 LAN / VPN 并检查 TCP 7444 的防火墙规则。首次连接需要被控端的配对码。"
+        }
+        alert.addButton(withTitle:"知道了")
+        // A button can also be invoked while the app has no key window.
+        if let win=NSApp.windows.first(where: { $0 is HubWindow && $0.isVisible }) {
+            guard win.attachedSheet == nil else {return}
+            alert.beginSheetModal(for:win)
+        } else {
+            alert.runModal()
+        }
+    }
     func connect(to peer: DesktopPeer) {
+        if let node=peer.mesh, !peer.available {explain(node);return}
         guard !connectingPeerIDs.contains(peer.id) else { return }
         onOpenPeer(peer)
     }

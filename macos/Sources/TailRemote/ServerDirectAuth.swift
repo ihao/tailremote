@@ -12,6 +12,9 @@ extension HostHTTPServer {
         guard directConfig.enabled, !directConfig.token.isEmpty else {
             return .error("Direct Network is disabled.", status: 403)
         }
+        guard DirectNetwork.isPrivatePeer(request.clientIP) else {
+            return .error("A LAN or VPN connection is required.",status:403)
+        }
         let headers = request.headers
         guard headers["tailscale-funnel-request"] == nil,
               let host = headers["host"], !host.isEmpty else {

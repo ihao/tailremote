@@ -242,6 +242,7 @@ actor HostHTTPServer {
             return
         }
 
+        guard !config.token.isEmpty else { throw PlatformError("没有可用的配对码。",status:500) }
         let listenerAlive: Bool
         if let directListener {
             listenerAlive = await directListener.listeningPort != nil
@@ -454,6 +455,9 @@ actor HostHTTPServer {
         }
         // The bundle ships flat, read-only web assets.
         let file = String(path.dropFirst())
+        if ["de","es","fr","ja","ko","pt","zh-Hans","zh-Hant"].contains(where:{file == "i18n/" + $0 + ".json"}) {
+            return (file,"application/json; charset=utf-8")
+        }
         guard !file.contains("/") else { return nil }
         switch (file as NSString).pathExtension {
         case "js": return (file, "text/javascript")

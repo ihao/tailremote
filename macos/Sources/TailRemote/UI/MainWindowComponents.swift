@@ -469,7 +469,7 @@ final class PeerRow {
             symbol: "laptopcomputer",
             symbolSize: 15,
             symbolWeight: .medium,
-            tone: peer.available ? .accent : .muted
+            tone: (peer.mesh?.online ?? peer.available) ? .accent : .muted
         )
         self.nameLabel = HubTheme.makeLabel(peer.name, size: 14, weight: .semibold)
         self.statusDot = HubTheme.makeDot(size: 6, color: .systemBlue)
@@ -577,13 +577,13 @@ final class PeerRow {
         let directText = Self.joinDot(baseSubtitle, isPeerRelay ? "Peer relay" : nil)
 
         badge.configure(
-            symbol: peer.deviceType == "desktop" ? "desktopcomputer" : "laptopcomputer",
-            tone: peer.available ? .accent : .muted
+            symbol: peer.mesh?.icon ?? (peer.deviceType == "desktop" ? "desktopcomputer" : "laptopcomputer"),
+            tone: (peer.mesh?.online ?? peer.available) ? .accent : .muted
         )
         nameLabel.stringValue = peer.name
-        nameButton.isEnabled = peer.url != nil
-        nameButton.pointingHandCursor = peer.url != nil
-        nameButton.toolTip = peer.url?.absoluteString
+        nameButton.isEnabled = peer.url != nil || peer.mesh?.ip.isEmpty == false
+        nameButton.pointingHandCursor = nameButton.isEnabled
+        nameButton.toolTip = peer.url?.absoluteString ?? peer.mesh?.ip
         nameButton.customAccessibilityLabel = peer.name
 
         var activeSubtitle: NSView = statusSubtitleStack
@@ -598,6 +598,12 @@ final class PeerRow {
             statusLabel.textColor = color
             statusLabel.stringValue = wakeFeedback.message
             statusToolTip = wakeFeedback.detail ?? wakeFeedback.message
+        } else if let entry=peer.mesh, !incoming {
+            statusDot.style = .fill(entry.online ? HubTheme.successGreen : NSColor.secondaryLabelColor)
+            statusLabel.textColor = .secondaryLabelColor
+            let status = entry.online ? "VPN 在线  ·  " + entry.service.rawValue : "VPN 离线"
+            statusLabel.stringValue = [entry.os,entry.ip,status].filter{!$0.isEmpty}.joined(separator:"  ·  ")
+            statusToolTip = entry.dns
         } else if incoming || !peer.available {
             statusDot.style = incoming ? .fill(.systemBlue) : .fill(.secondaryLabelColor, alpha: 0.45)
             statusLabel.textColor = .secondaryLabelColor
@@ -642,6 +648,12 @@ final class PeerRow {
             )
             connectButton.isLoading = isConnecting
             connectButton.isEnabled = !isConnecting
+        } else if let entry=peer.mesh, !showWake {
+            connectButton.isHidden=false
+            connectButton.isLoading=false
+            connectButton.variant = .secondary
+            connectButton.configure(title:"详情")
+            connectButton.isEnabled=entry.service != .checking
         } else if showWake {
             wakeButton.configure(title: lang.t("devices.wake"))
             wakeButton.isLoading = isWaking

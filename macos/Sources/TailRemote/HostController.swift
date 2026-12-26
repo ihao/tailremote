@@ -24,12 +24,13 @@ final class HostController {
         return await self.dropProbe.pasteAt(normX: normX, normY: normY, displayID: displayID)
     }
     var deviceName: String { Host.current().localizedName ?? "Mac" }
+    var mesh: Mesh?
     var access: TSAccess?
     var peersDiscoverer: (@Sendable ([TSAccess.Node], Bool) async throws -> [[String: Any]])?
     var networkError: String?
     var displayError: String?
     var directConfig: DirectNetworkConfig = SettingsStore.loadDirectNetwork()
-    private var directListening = false
+    private(set) var directListening = false
     var directError: String?
     var onDirectConfigChanged: ((DirectNetworkConfig, @escaping @MainActor (Error?) -> Void) -> Void)?
     private var directUpdating = false
@@ -91,7 +92,7 @@ final class HostController {
         if let enabled { next.enabled = enabled }
         if let port {
             guard DirectNetworkConfig.isValidPort(port) else {
-                throw PlatformError("Direct port must be between 1024 and 65535 (excluding 7443 and 17581).", status: 400)
+                throw PlatformError("Direct port must be between 1024 and 65535 (excluding 7443 and 17582).", status: 400)
             }
             next.port = port
         }
@@ -188,7 +189,7 @@ final class HostController {
     }
 
     func directStatusPayload(includeToken: Bool) -> [String: Any] {
-        let ifaces = DirectNetwork.interfaces()
+        let ifaces = DirectNetwork.interfaces().filter {DirectNetwork.isPrivatePeer($0.address)}
         let addresses = ifaces.map { iface -> [String: Any] in
             var row: [String: Any] = [
                 "interface": iface.name,
@@ -236,6 +237,12 @@ final class HostController {
                 response = buildStatusPayload(req, sessions: sessions, system: system)
             case ("GET", "/api/peers"):
                 guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
+                if req.local, let mesh {
+                    response = mesh.peers.map { peer -> [String:Any] in
+                        ["id":peer.id, "name":peer.name, "os":peer.os, "ip":peer.ip, "online":peer.online]
+                    }
+                    break
+                }
                 guard let access, access.online else {
                     response = [[String: Any]]()
                     break

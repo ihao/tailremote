@@ -189,7 +189,7 @@ final class WakeOnLANTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581"
+            hostHeader: "127.0.0.1:17582"
         )
         let badMacResp = await host.handle(badMacReq)
         XCTAssertEqual(badMacResp.status, 400)
@@ -202,7 +202,7 @@ final class WakeOnLANTests: XCTestCase {
             direct: false,
             directToken: nil,
             clientIP: nil,
-            hostHeader: "127.0.0.1:17581"
+            hostHeader: "127.0.0.1:17582"
         )
         let badBcastResp = await host.handle(badBcastReq)
         XCTAssertEqual(badBcastResp.status, 400)

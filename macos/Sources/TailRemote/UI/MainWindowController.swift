@@ -65,7 +65,7 @@ final class MainWindowController: NSObject {
                 self?.fitWindowHeight(to: desiredHeight)
             }
             let win = HubWindow(contentViewController: controller)
-            win.title = "TailRemote"
+            win.title = "TailRemote · Headscale"
             win.titleVisibility = .hidden
             win.titlebarAppearsTransparent = true
             win.titlebarSeparatorStyle = .none
@@ -181,7 +181,7 @@ final class MainWindowController: NSObject {
             MainActor.assumeIsolated { self?.model.refreshLocal() }
         }
         peerTimer?.invalidate()
-        peerTimer = Timer.scheduledTimer(withTimeInterval: 8.0, repeats: true) { [weak self] _ in
+        peerTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.refreshPeers(background: true) }
         }
     }

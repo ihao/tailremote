@@ -36,6 +36,8 @@ final class HubViewController: NSViewController {
     // Devices section
     private let devicesTitleLabel = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
     private let devicesSpinner = NSProgressIndicator()
+    private let meshSummary = HubTheme.makeLabel("",size:12,color:.secondaryLabelColor)
+    private let refreshMesh = ModernButton(variant:.secondary,compact:true,title:"刷新")
     let emptyCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: false)
     private let emptyIconView = NSImageView()
     private let emptyTitleLabel = HubTheme.makeLabel("", size: 14, weight: .semibold, singleLine: true)
@@ -165,7 +167,9 @@ final class HubViewController: NSViewController {
         devicesSpinner.isHidden = true
         devicesTitleLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        let devicesHeader = HubTheme.makeStack([devicesTitleLabel, devicesSpinner, HubTheme.makeSpacer(priority: .init(1))], orientation: .horizontal, alignment: .centerY, spacing: 6)
+        refreshMesh.onClick = { [weak self] in self?.model.refreshPeers() }
+        refreshMesh.toolTip = "刷新设备列表  ⌘R"
+        let devicesHeader = HubTheme.makeStack([devicesTitleLabel, devicesSpinner, HubTheme.makeSpacer(priority: .init(1)), meshSummary,refreshMesh], orientation: .horizontal, alignment: .centerY, spacing: 6)
 
         emptyIconView.translatesAutoresizingMaskIntoConstraints = false
         emptyIconView.contentTintColor = .secondaryLabelColor
@@ -235,6 +239,11 @@ final class HubViewController: NSViewController {
     }
 
     private func bindCallbacks() {
+        tailscaleCard.openSharing = { [weak self] in
+            guard let self else {return}
+            if let ip=self.model.meshIP {self.model.selectedDirectAddress = ip}
+            self.model.shareTab = .direct
+        }
         tailscaleCard.onCopyLink = { [weak self] in self?.model.copyURL() }
         tailscaleCard.onCopyErrorForAI = { [weak self] in self?.model.copyTroubleshootingForAI(.tailscale) }
 
@@ -273,16 +282,16 @@ final class HubViewController: NSViewController {
         let permissionsReady = state.screenRecording && state.accessibility
 
         // Titlebar tabs & right controls
-        let tsActive = state.remoteURL != nil && state.networkError == nil
+        let tsActive = state.meshIP != nil || (state.remoteURL != nil && state.networkError == nil)
         let dnActive = state.directEnabled && state.directError == nil
         tailscaleTabBtn.update(selected: state.shareTab == .tailscale, active: tsActive)
         directTabBtn.update(selected: state.shareTab == .direct, active: dnActive)
-        titlebarTabsContainer.isHidden = !permissionsReady
+        titlebarTabsContainer.isHidden = false
 
-        let online = tsActive || dnActive
+        let online = (tsActive && state.remoteURL != nil) || dnActive
         let ready = online && permissionsReady
         statusLabel.stringValue = !online
-            ? lang.t("status.offline")
+            ? (state.meshIP == nil ? lang.t("status.offline") : "未共享")
             : (!permissionsReady
                 ? lang.t("status.setupNeeded")
                 : (state.connections > 0
@@ -296,24 +305,23 @@ final class HubViewController: NSViewController {
         // Share section
         shareTitleLabel.stringValue = lang.t("share.title")
         permissionsBanner.view.isHidden = permissionsReady
-        shareCard.isHidden = !permissionsReady
-        if !permissionsReady {
+        shareCard.isHidden = false
+        if !permissionsReady {permissionsBanner.update(state:state,lang:lang)}
+        let showTailscale = state.shareTab == .tailscale
+        tailscaleCard.view.isHidden = !showTailscale
+        directCard.view.isHidden = showTailscale
+        if showTailscale {
             directCard.closePortPopover()
-            permissionsBanner.update(state: state, lang: lang)
+            tailscaleCard.update(state: state, lang: lang)
         } else {
-            let showTailscale = state.shareTab == .tailscale
-            tailscaleCard.view.isHidden = !showTailscale
-            directCard.view.isHidden = showTailscale
-            if showTailscale {
-                directCard.closePortPopover()
-                tailscaleCard.update(state: state, lang: lang)
-            } else {
-                directCard.update(state: state, lang: lang)
-            }
+            directCard.update(state: state, lang: lang)
         }
 
         // Devices section
         devicesTitleLabel.stringValue = lang.t("devices.title")
+        refreshMesh.isEnabled = !state.discovering
+        let onlineCount = 1 + state.peers.filter { $0.mesh?.online ?? $0.available }.count
+        meshSummary.stringValue = state.meshIP == nil ? "" : "含本机共 \(state.peers.count+1) 台  ·  \(onlineCount) 台在线"
         let showSpinner = state.discovering && state.peers.isEmpty
         devicesSpinner.isHidden = !showSpinner
         if showSpinner { devicesSpinner.startAnimation(nil) } else { devicesSpinner.stopAnimation(nil) }
@@ -464,9 +472,18 @@ final class HubViewController: NSViewController {
             btn.addSubview(stack)
             stack.pinEdges(to: btn, horizontal: 6, vertical: 2)
             btn.hoverLabel = versionLabel
-            btn.toolTip = lang.t("menu.checkUpdates")
-            btn.customAccessibilityLabel = "v\(state.appVersion), \(lang.t("menu.checkUpdates"))"
-            btn.onClick = { updater.checkForUpdates(manual: true) }
+            btn.toolTip = "关于 TailRemote · Headscale"
+            btn.customAccessibilityLabel = "TailRemote · Headscale  v" + state.appVersion
+            btn.onClick = {
+                let about=NSAlert()
+                about.messageText="TailRemote · Headscale  v" + state.appVersion
+                about.informativeText="独立主机与设备列表\n基于 TailRemote 开源版构建。关闭窗口后继续在菜单栏运行。此版本仅接受本地更新。"
+                about.addButton(withTitle:"好")
+                about.addButton(withTitle:"查看源码和许可")
+                if about.runModal() == .alertSecondButtonReturn, let folder=Bundle.main.resourceURL {
+                    NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("Source.tar.gz")])
+                }
+            }
             next = btn
         }
 

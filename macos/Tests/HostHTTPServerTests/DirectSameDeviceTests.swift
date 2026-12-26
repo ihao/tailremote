@@ -111,7 +111,7 @@ final class DirectSameDeviceTests: XCTestCase {
         let localStatus = await host.handle(HostRequest(
             method: "GET", path: "/api/status", body: Data(),
             local: true, direct: false, directToken: nil,
-            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17581"
+            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17582"
         ))
         XCTAssertEqual(localStatus.status, 200)
         let localStatusJSON = try parseJSON(localStatus.body)
@@ -121,7 +121,7 @@ final class DirectSameDeviceTests: XCTestCase {
         let localOffer = await host.handle(HostRequest(
             method: "POST", path: "/api/offer", body: Data("{}".utf8),
             local: true, direct: false, directToken: nil,
-            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17581"
+            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17582"
         ))
         XCTAssertEqual(localOffer.status, 409)
 

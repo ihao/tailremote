@@ -6,7 +6,7 @@ import Security
 /// TailRemote receives HTTPS signaling through a private Tailscale Serve route.
 /// The media socket is negotiated separately using the host's tailnet address.
 struct TSAccess: Sendable {
-    static let localPort: UInt16 = 17581
+    static let localPort: UInt16 = 17582
     static let localAuthority = "127.0.0.1:\(localPort)"
     static let localURL = URL(string: "http://\(localAuthority)")!
     static let remotePort = 7443
@@ -322,6 +322,10 @@ struct TSAccess: Sendable {
         try cachedExecutable()
     }
 
+    static func meshData() throws -> Data {
+        try run(executable(), ["status", "--json"])
+    }
+
     private static func status(_ cli: String) throws -> State {
         let state = try State(data: run(cli, ["status", "--json"]))
         if state.BackendState == "Starting" {
@@ -574,6 +578,9 @@ struct TSAccess: Sendable {
             throw error
         }
         // Drain stdout and stderr concurrently.
+        DispatchQueue.global(qos:.utility).asyncAfter(deadline:.now()+12) {
+            if task.isRunning { task.terminate() }
+        }
         let errBox = LockedData()
         let errDone = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .userInitiated).async {

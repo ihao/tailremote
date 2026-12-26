@@ -98,7 +98,7 @@ final class TSAccessServeResilienceTests: XCTestCase {
           "Web": {
             "\(authority)": {
               "Handlers": {
-                "/": { "Proxy": "http://127.0.0.1:17581" }
+                "/": { "Proxy": "http://127.0.0.1:17582" }
               }
             }
           }
@@ -132,7 +132,7 @@ final class TSAccessServeResilienceTests: XCTestCase {
           "TCP": { "7443": { "HTTPS": true } },
           "Web": {
             "mac.tail12345.ts.net:7443": {
-              "Handlers": { "/": { "Proxy": "http://127.0.0.1:17581" } }
+              "Handlers": { "/": { "Proxy": "http://127.0.0.1:17582" } }
             }
           }
         }

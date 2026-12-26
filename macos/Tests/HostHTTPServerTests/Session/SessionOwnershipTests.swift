@@ -183,21 +183,21 @@ final class SessionOwnershipTests: XCTestCase {
         let localStats = await host.handle(HostRequest(
             method: "GET", path: "/api/sessions/\(firstID)/stats", body: Data(),
             local: true, direct: false, directToken: nil,
-            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17581"
+            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17582"
         ))
         XCTAssertEqual(localStats.status, 200)
 
         let localStream = await host.handle(HostRequest(
             method: "POST", path: "/api/sessions/\(firstID)/stream", body: Data("{\"maxBitrateMbps\":8,\"updateBitrate\":true}".utf8),
             local: true, direct: false, directToken: nil,
-            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17581"
+            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17582"
         ))
         XCTAssertEqual(localStream.status, 200)
 
         let localDeleteFirst = await host.handle(HostRequest(
             method: "DELETE", path: "/api/sessions/\(firstID)", body: Data(),
             local: true, direct: false, directToken: nil,
-            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17581"
+            clientIP: "127.0.0.1", hostHeader: "127.0.0.1:17582"
         ))
         XCTAssertEqual(localDeleteFirst.status, 200)
         XCTAssertEqual(host.media.sessionCount, 1)
@@ -205,7 +205,7 @@ final class SessionOwnershipTests: XCTestCase {
         let localDeleteSecond = await host.handle(HostRequest(
             method: "DELETE", path: "/api/sessions/\(secondID)", body: Data(),
             local: true, direct: false, directToken: nil,
-            clientIP: nil, hostHeader: "127.0.0.1:17581"
+            clientIP: nil, hostHeader: "127.0.0.1:17582"
         ))
         XCTAssertEqual(localDeleteSecond.status, 200)
         XCTAssertEqual(host.media.sessionCount, 0)

@@ -19,7 +19,7 @@ enum TailRemoteCLI {
     static func activateExistingIfRunning() {
         let myPID = ProcessInfo.processInfo.processIdentifier
         let existing = NSRunningApplication
-            .runningApplications(withBundleIdentifier: "com.reddawn.tailremote")
+            .runningApplications(withBundleIdentifier: "local.naban.TailRemoteHeadscale")
             .contains { $0.processIdentifier != myPID }
         guard existing else { return }
         let status = (try? runOpen(["-a", resolveAppBundleURL().path])) ?? 0
@@ -32,6 +32,21 @@ enum TailRemoteCLI {
 
         let code: Int32
         switch cmd {
+        case "--check":
+            guard let state = fetchStatus() else {exit(fail("独立主机没有在运行"))}
+            let direct = dictVal(state,"direct")
+            print("direct",boolVal(direct,"listening"),"port",intVal(direct,"port"),"interfaces",dictsVal(direct,"addresses").count)
+            print("screen",boolVal(state,"screenRecording"),"control",boolVal(state,"accessibility"),"login",boolVal(state,"launchAtLogin"),"sessions",intVal(state,"connections"))
+            print("codecs",strsVal(state,"codecs"),"displays",dictsVal(state,"displays").count)
+            if let error = str(direct,"error") {print("direct error",error)}
+            emitPeers(stream:stdout)
+            code = 0
+        case "--test-parser":
+            do {try HeadscaleChecks.run();print("Device list, address, QR and configuration checks passed");code=0}
+            catch {code=fail("Headscale self-test failed")}
+        case "--import-direct":
+            do { try HeadscaleSecrets.importProfile(); code = 0 }
+            catch { code = fail(error.localizedDescription) }
         case "--version":
             print(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")
             code = 0
@@ -64,7 +79,7 @@ enum TailRemoteCLI {
     @inline(never)
     private static func printHelp() {
         puts("""
-        TailRemote - Remote desktop over Tailscale
+        TailRemote · Headscale - Remote desktop over LAN / VPN
 
         Usage:
           tailremote                         Open the TailRemote desktop window
@@ -90,7 +105,7 @@ enum TailRemoteCLI {
 
     @inline(never)
     private static func runStart(args: [String]) -> Int32 {
-        if let status = fetchStatus(), rawStr(status, "url") != nil {
+        if let status = fetchStatus(), rawStr(status, "url") != nil || boolVal(dictVal(status,"direct"),"listening") {
             return emitStatus(status, includePeers: false)
         }
 
@@ -108,7 +123,7 @@ enum TailRemoteCLI {
                 if let url = rawStr(status, "url"), !url.isEmpty {
                     return emitStatus(status, includePeers: false)
                 }
-                if let err = rawStr(status, "networkError"), !err.isEmpty {
+                if boolVal(dictVal(status,"direct"),"listening") || rawStr(status, "networkError")?.isEmpty == false {
                     return emitStatus(status, includePeers: false)
                 }
             }
@@ -117,12 +132,12 @@ enum TailRemoteCLI {
         if let lastStatus {
             return emitStatus(lastStatus, includePeers: false)
         }
-        return failC("Timed out waiting for TailRemote host on 127.0.0.1:17581.")
+        return failC("Timed out waiting for TailRemote host on 127.0.0.1:17582.")
     }
 
     @inline(never)
     private static func runStop() -> Int32 {
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.reddawn.tailremote")
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "local.naban.TailRemoteHeadscale")
         let myPID = ProcessInfo.processInfo.processIdentifier
         var stopped = 0
         for app in running where app.processIdentifier != myPID {
@@ -200,6 +215,9 @@ enum TailRemoteCLI {
     @inline(never)
     private static func discoverPeerLines() -> (lines: [String], error: String?) {
         do {
+            if let mesh = try? MeshDiscovery.list() {
+                return (mesh.peers.map { $0.name + "  " + $0.ip + ($0.online ? "  VPN online" : "  VPN offline") },nil)
+            }
             let nodes = try TSAccess.peersSync()
             let peers = try PeerDiscovery.discoverSync(recent: [:], nodes: nodes)
             var byID: [String: TSAccess.Node] = [:]
@@ -314,7 +332,7 @@ enum TailRemoteCLI {
             if let enabled = setEnabled { cfg.enabled = enabled }
             if let port = setPort {
                 guard DirectNetworkConfig.isValidPort(port) else {
-                    return failC("Direct port must be between 1024 and 65535 (excluding 7443 and 17581).")
+                    return failC("Direct port must be between 1024 and 65535 (excluding 7443 and 17582).")
                 }
                 cfg.port = UInt16(port)
             }
@@ -681,15 +699,17 @@ enum TailRemoteCLI {
 
     @inline(never)
     private static func localRequest(method: UnsafePointer<CChar>, path: String, body: Data?, timeout: TimeInterval = 5) -> LocalRequestResult {
-        guard let url = URL(string: "http://127.0.0.1:17581" + path) else { return .transportError("Invalid local API URL.") }
+        guard let url = URL(string: "http://127.0.0.1:17582" + path) else { return .transportError("Invalid local API URL.") }
         let methodStr = String(cString: method)
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.httpMethod = methodStr
-        if let localKey = LocalKeyStore.read() {
+        let key = LocalKeyStore.read()
+        if HeadscaleSecrets.production && key == nil {return .notRunning}
+        if let localKey = key {
             req.setValue(localKey, forHTTPHeaderField: LocalKeyStore.headerName)
         }
         if methodStr != "GET" && methodStr != "HEAD" {
-            req.setValue("http://127.0.0.1:17581", forHTTPHeaderField: "Origin")
+            req.setValue("http://127.0.0.1:17582", forHTTPHeaderField: "Origin")
         }
         if let body {
             req.httpBody = body
@@ -697,7 +717,12 @@ enum TailRemoteCLI {
         }
         let sem = DispatchSemaphore(value: 0)
         var result: LocalRequestResult = .transportError("Could not reach local TailRemote host.")
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        configuration.urlCredentialStorage = nil
+        let session = URLSession(configuration:configuration,delegate:MeshNoRedirect(),delegateQueue:nil)
+        defer {session.invalidateAndCancel()}
+        session.dataTask(with: req) { data, response, error in
             if let http = response as? HTTPURLResponse {
                 result = .response(http.statusCode, data)
             } else if let urlErr = error as? URLError, urlErr.code == .cannotConnectToHost {
@@ -733,11 +758,11 @@ enum TailRemoteCLI {
         if bundleURL.pathExtension == "app" {
             return bundleURL
         }
-        let systemApp = URL(fileURLWithPath: "/Applications/TailRemote.app")
+        let systemApp = URL(fileURLWithPath: "/Applications/TailRemote · Headscale.app")
         if FileManager.default.fileExists(atPath: systemApp.path) {
             return systemApp
         }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/TailRemote.app")
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/TailRemote · Headscale.app")
     }
 
     @inline(never)

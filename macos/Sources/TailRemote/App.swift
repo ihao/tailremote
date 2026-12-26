@@ -15,6 +15,7 @@ enum TailRemoteApp {
         if CommandLine.arguments.count == 1 {
             TailRemoteCLI.activateExistingIfRunning()
         }
+        AppLanguage.shared.overrideCode = "zh-Hans"
         PlatformStatusCache.shared.invalidate()
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -68,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         quitItem.keyEquivalentModifierMask = .command
         quitItem.target = target ?? NSApplication.shared
+        let refresh = NSMenuItem(title:"刷新设备",action:#selector(refreshMesh),keyEquivalent:"r")
+        refresh.target = target
+        appMenu.addItem(refresh)
         appMenu.addItem(quitItem)
         appMenuItem.submenu = appMenu
         return mainMenu
@@ -92,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == AEKeyword(keyAELaunchedAsLogInItem)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Self.makeStatusBarIcon()
-        statusItem.button?.toolTip = "TailRemote"
+        statusItem.button?.toolTip = "TailRemote · Headscale"
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -150,9 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
             if uiTestMode { return }
             #endif
-            LoginItemService.configureIfNeeded { [weak self] in
-                self?.mainWindow?.model.refreshLocal()
-            }
+            // Login is controlled explicitly by this edition’s checkbox.
         }
         #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
         if uiTestMode {
@@ -193,11 +195,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     catch { self.host.displayError = error.localizedDescription }
                     self.mainWindow?.model.refreshLocal()
                 }
-                self.updater.startAutomaticChecks()
+                // Official update archives belong to a different bundle identifier.
                 self.startTailnetObservers()
                 await self.connectTailnet()
             } catch {
                 self.startupError = error.localizedDescription
+                self.host.directError = error.localizedDescription
+                self.mainWindow?.model.refreshLocal()
+                self.mainWindow?.model.refreshPeers(skipSync:true)
             }
         }
     }
@@ -211,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     )
     private var wakeObserver: NSObjectProtocol?
     private var pathMonitor: NWPathMonitor?
-    private let pathMonitorQueue = DispatchQueue(label: "com.reddawn.tailremote.path-monitor", qos: .utility)
+    private let pathMonitorQueue = DispatchQueue(label: "local.naban.TailRemoteHeadscale.path-monitor", qos: .utility)
     private var lastNetworkPathStatus: NWPath.Status?
 
     private func startTailnetObservers() {
@@ -277,10 +282,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         await tailnetRecovery.performSync()
     }
 
-    private var isTailnetOnline: Bool { host.access?.online == true }
+    private var isTailnetOnline: Bool { host.mesh != nil || host.access?.online == true }
 
     private func executeTailnetSync(logErrors: Bool) async -> Bool {
-        let wasConnected = isTailnetOnline
+        let wasConnected = host.access?.online == true
+        // Membership and Serve availability are independent. Never set a proxy URL for an uncertified host.
+        let result = await Task.detached(priority:.utility) { Result { try MeshDiscovery.list() } }.value
+        guard !Task.isCancelled else {return isTailnetOnline}
+        switch result {
+        case .failure(let error):
+            host.mesh = nil
+            host.access = nil
+            await server.setRemoteURL(nil)
+            host.networkError = (error as? DiscoveryIssue)?.rawValue ?? DiscoveryIssue.connection.rawValue
+            mainWindow?.model.refreshLocal()
+            return false
+        case .success(let snapshot):
+            host.mesh = snapshot
+            if !snapshot.nativeHTTPS {
+                host.access = nil
+                host.networkError = nil
+                await server.setRemoteURL(nil)
+                mainWindow?.model.refreshLocal()
+                return true
+            }
+        }
         do {
             let access = try await TSAccess.connectWithGrace(wasConnected: wasConnected)
             guard !Task.isCancelled else { return isTailnetOnline }
@@ -318,6 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let incoming = host.media.isControlled(by: peer.id)
             let title: String
             if incoming { title = AppLanguage.t("menu.controlling", ["name": peer.name]) }
+            else if let node = peer.mesh { title = peer.name + "   ·   " + (node.online ? node.service.rawValue : "VPN 离线") }
             else if peer.available { title = peer.name }
             else { title = AppLanguage.t("menu.unavailable", ["name": peer.name]) }
             let item = NSMenuItem(title: title,
@@ -356,7 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let title = startupError ?? (host.access == nil
+        let title = startupError ?? (host.access == nil && !host.directListening
             ? AppLanguage.t("menu.local")
             : AppLanguage.t("menu.connected", ["count": "\(host.media.sessionCount)"]))
         menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
@@ -405,18 +432,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menuDiscoveryGen &+= 1
         openMenu = menu
         let gen = menuDiscoveryGen
-        PeerDiscovery.discover(recent: recent) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self, let menu = self.openMenu, self.menuDiscoveryGen == gen else { return }
-                switch result {
-                case .success(let found):
-                    self.peers = found
-                    self.discoveryMessage = AppLanguage.t("menu.noPeers")
-                case .failure(let error):
-                    self.peers = []
-                    self.discoveryMessage = error.localizedDescription
+        Task { [weak self] in
+            guard let self else { return }
+            await self.syncTailnetStatus()
+            guard self.menuDiscoveryGen == gen else { return }
+            if let model = self.hubModel {
+                model.refreshPeers(skipSync:true,background:true) { [weak self] in
+                    guard let self, self.menuDiscoveryGen == gen, let menu=self.openMenu else {return}
+                    self.updatePeerItemsInPlace(in:menu)
                 }
-                self.updatePeerItemsInPlace(in: menu)
+            } else {
+                let snapshot = self.host.mesh
+                self.peers = snapshot?.peers.map(\.desktop) ?? []
+                if let menu = self.openMenu {self.updatePeerItemsInPlace(in:menu)}
+                guard let snapshot else {return}
+                await MeshDiscovery.probe(snapshot) { [weak self] entry in
+                    guard let self, self.menuDiscoveryGen == gen, let menu=self.openMenu,
+                          let i=self.peers.firstIndex(where:{$0.id==entry.id}) else {return}
+                    self.peers[i] = entry.desktop
+                    self.updatePeerItemsInPlace(in:menu)
+                }
             }
         }
     }
@@ -619,6 +654,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 status: "peer=\(fallbackTitle), tailscaleConnected=\(self.host.access != nil), networkError=\(self.host.networkError ?? "none")"
             )
         }
+        if let node = peers.first(where: { $0.id == id })?.mesh {
+            Task { [self] in
+                let verified = await Task.detached {await MeshDiscovery.revalidate(node)}.value
+                guard let url=verified, self.peers.contains(where:{$0.id == id && $0.mesh == node}) else {
+                    presentError(PlatformError("设备或代理状态有变化，请刷新后重试。",status:409))
+                    self.hubModel?.refreshPeers()
+                    return
+                }
+                self.openViewerURL(url, peerName:node.name) { [weak self] result in
+                    self?.openingPeerIDs.removeAll {$0 == id}
+                    if result.opened {self?.recent[id]=node.dns}
+                }
+            }
+            return
+        }
         TSAccess.peers { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -659,6 +709,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    @objc func refreshMesh() { mainWindow?.model.refreshPeers() }
     @objc func openMainWindow() {
         showMainWindow(refreshPeers: true)
     }
@@ -679,6 +730,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 onPeersUpdated: { [weak self] found in
                     self?.peers = found
                     self?.discoveryMessage = AppLanguage.t("menu.noPeers")
+                    if let menu=self?.openMenu {self?.updatePeerItemsInPlace(in:menu)}
                 },
                 readRecent: { [weak self] in self?.recent ?? [:] }
             )

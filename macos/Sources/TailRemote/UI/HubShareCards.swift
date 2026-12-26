@@ -314,6 +314,7 @@ final class PortEditorViewController: NSViewController {
 
 @MainActor
 final class TailscaleShareCard {
+    var openSharing: (() -> Void)?
     let view = NSView()
     var onCopyLink: (() -> Void)? {
         get { copyButton.onClick }
@@ -356,6 +357,19 @@ final class TailscaleShareCard {
     }
 
     func update(state: HubState, lang: AppLanguage) {
+        if let ip=state.meshIP,state.remoteURL == nil {
+            deviceNameLabel.stringValue=state.deviceName
+            let enabled = state.directEnabled && state.directError == nil && state.directInterfaces.contains{$0.address == ip}
+            let info = enabled ? "VPN 直连  ·  \(ip):\(state.directPort)" : "VPN 已连接  ·  \(ip)"
+            subtitleLabel.setPlainText(info,color:.secondaryLabelColor)
+            tailscaleActionButton.isHidden=false
+            tailscaleActionButton.configure(title:enabled ? "显示配对码" : "直连设置",leadingSymbol:enabled ? "qrcode":"slider.horizontal.3")
+            tailscaleActionButton.onClick = { [weak self] in self?.openSharing?() }
+            aiCopyButton.isHidden=true
+            copyButton.isHidden=true
+            qrBadge.update(url:nil)
+            return
+        }
         let httpsRequired = state.networkError?.contains("login.tailscale.com/admin/dns") == true
         let notInstalled = state.networkError == TSAccess.AccessError.notInstalled.errorDescription
         let showAI = state.networkError.map { !AITroubleshoot.isSimpleTailscalePrerequisite($0) } ?? false
@@ -549,8 +563,9 @@ final class DirectShareCard: NSObject {
         portPill.toolTip = lang.t("direct.portTooltip")
         iconBadge.configure(symbol: "network", tone: state.directEnabled ? .accent : .muted)
 
-        if state.directError != nil {
-            subtitleLabel.stringValue = lang.t("ai.directFailed")
+        if let error=state.directError {
+            subtitleLabel.stringValue = error.contains("in use") || error.contains("48") ? "端口已占用，请退出其他主机或更换端口" : lang.t("ai.directFailed")
+            subtitleLabel.toolTip=error
             subtitleLabel.textColor = .systemOrange
             aiRow.isHidden = false
             configureAICopyButton(aiCopyButton, copied: state.aiCopiedTarget == .direct, lang: lang)
@@ -566,7 +581,7 @@ final class DirectShareCard: NSObject {
         }
 
         enableSwitch.state = state.directEnabled ? .on : .off
-        expandedStack.isHidden = !state.directEnabled
+        expandedStack.isHidden = !state.directEnabled || state.directError != nil
 
         if !state.directEnabled {
             return
