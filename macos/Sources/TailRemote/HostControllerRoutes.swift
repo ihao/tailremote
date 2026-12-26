@@ -87,6 +87,21 @@ extension HostController {
         let body = try JSONObject.decode(req.body)
         let localName = deviceName
         if req.local, let peerQuery = try JSONObject.optString(body, "peer"), !peerQuery.isEmpty {
+            if let mesh {
+                guard let target = mesh.target(named: peerQuery), target.canWake else {
+                    throw PlatformError("Use a unique offline device ID with a trusted LAN adapter.", status: 404)
+                }
+                let relays = meshRows.filter { $0.mesh?.scope == mesh.scope && $0.mesh?.service == .https }
+                let override = try JSONObject.optString(body, "broadcast")
+                let result = try await Task.detached {
+                    let live = try MeshDiscovery.list()
+                    guard live.scope == mesh.scope, let verified = live.target(named: target.id),
+                          verified.lan == target.lan else { throw PlatformError("Network changed.", status: 409) }
+                    return try WakeOnLAN.wakeInterfaces(verified.lan, broadcastOverride: override,
+                        onlinePeers: live.validRelays(relays), localDeviceName: localName)
+                }.value
+                return ["ok": true, "mac": result.mac, "via": result.via, "relayed": result.relayed]
+            }
             let cached = WakeOnLAN.findCachedPeer(matching: peerQuery)
             let targetInterfaces = WakeOnLAN.resolveInterfaces(for: peerQuery, cached: cached)
             if !targetInterfaces.isEmpty {

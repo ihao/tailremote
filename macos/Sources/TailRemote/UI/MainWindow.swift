@@ -37,7 +37,8 @@ final class HubViewController: NSViewController {
     private let devicesTitleLabel = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
     private let devicesSpinner = NSProgressIndicator()
     private let meshSummary = HubTheme.makeLabel("",size:12,color:.secondaryLabelColor)
-    private let refreshMesh = ModernButton(variant:.secondary,compact:true,title:"刷新")
+    private let refreshMesh = ModernButton(variant:.secondary,compact:true,title:AppLanguage.shared.mesh("刷新", "Refresh"))
+    private let networkSettings = ModernButton(variant:.secondary,compact:true,title:AppLanguage.shared.mesh("网络", "Network"))
     let emptyCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: false)
     private let emptyIconView = NSImageView()
     private let emptyTitleLabel = HubTheme.makeLabel("", size: 14, weight: .semibold, singleLine: true)
@@ -168,8 +169,12 @@ final class HubViewController: NSViewController {
         devicesTitleLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         refreshMesh.onClick = { [weak self] in self?.model.refreshPeers() }
-        refreshMesh.toolTip = "刷新设备列表  ⌘R"
-        let devicesHeader = HubTheme.makeStack([devicesTitleLabel, devicesSpinner, HubTheme.makeSpacer(priority: .init(1)), meshSummary,refreshMesh], orientation: .horizontal, alignment: .centerY, spacing: 6)
+        refreshMesh.toolTip = AppLanguage.shared.mesh("刷新设备列表  ⌘R", "Refresh devices  ⌘R")
+        networkSettings.toolTip = AppLanguage.shared.mesh("选择受信任的网络", "Select trusted network")
+        networkSettings.onClick = { [weak self] in
+            MeshControls.selectNetwork { [weak self] in self?.model.reloadMesh() }
+        }
+        let devicesHeader = HubTheme.makeStack([devicesTitleLabel, devicesSpinner, HubTheme.makeSpacer(priority: .init(1)), meshSummary,networkSettings,refreshMesh], orientation: .horizontal, alignment: .centerY, spacing: 6)
 
         emptyIconView.translatesAutoresizingMaskIntoConstraints = false
         emptyIconView.contentTintColor = .secondaryLabelColor
@@ -321,7 +326,7 @@ final class HubViewController: NSViewController {
         devicesTitleLabel.stringValue = lang.t("devices.title")
         refreshMesh.isEnabled = !state.discovering
         let onlineCount = 1 + state.peers.filter { $0.mesh?.online ?? $0.available }.count
-        meshSummary.stringValue = state.meshIP == nil ? "" : "含本机共 \(state.peers.count+1) 台  ·  \(onlineCount) 台在线"
+        meshSummary.stringValue = state.meshIP == nil ? "" : lang.mesh("含本机共 \(state.peers.count+1) 台  ·  \(onlineCount) 台在线", "\(onlineCount) / \(state.peers.count+1) online")
         let showSpinner = state.discovering && state.peers.isEmpty
         devicesSpinner.isHidden = !showSpinner
         if showSpinner { devicesSpinner.startAnimation(nil) } else { devicesSpinner.stopAnimation(nil) }
@@ -330,11 +335,14 @@ final class HubViewController: NSViewController {
             emptyCard.isHidden = false
             peersCard.isHidden = true
             clearPeerRowsIfNeeded()
-            let showAI = !AITroubleshoot.isSimpleTailscalePrerequisite(error)
+            let meshError = error == DiscoveryIssue.other.rawValue
+            let showAI = !meshError && !AITroubleshoot.isSimpleTailscalePrerequisite(error)
             let tunRequired = error == TSAccess.AccessError.tunRequired.errorDescription
             emptyIconView.image = HubTheme.symbolImage("wifi.exclamationmark", size: 22, weight: .regular)
             emptyTitleLabel.stringValue = lang.t("devices.errorTitle")
-            if error == TSAccess.AccessError.notInstalled.errorDescription {
+            if meshError {
+                emptySubtitleLabel.stringValue = lang.mesh("点击「网络」核对并信任当前 Tailscale 网络。", "Choose Network to review and trust this Tailscale network.")
+            } else if error == TSAccess.AccessError.notInstalled.errorDescription {
                 emptySubtitleLabel.stringValue = lang.t("tailscale.notInstalled")
             } else {
                 emptySubtitleLabel.stringValue = tunRequired ? lang.t("tailscale.tunRequired") : (showAI ? lang.t("ai.tailscaleFailed") : error)
@@ -540,6 +548,9 @@ final class HubViewController: NSViewController {
                         onConnect: { [weak self] targetPeer in self?.model.connect(to: targetPeer) },
                         onWake: { [weak self] targetPeer in self?.model.wake(peer: targetPeer) },
                         onCopyURL: { [weak self] targetPeer in self?.model.copyPeerURL(targetPeer) },
+                        onConfigure: { [weak self] peer in
+                            MeshControls.configure(peer) { [weak self] in self?.model.reloadMesh() }
+                        },
                         onOpenTroubleshooting: { [weak self] in
                             guard let self else { return }
                             NSWorkspace.shared.open(self.troubleshootingURL())

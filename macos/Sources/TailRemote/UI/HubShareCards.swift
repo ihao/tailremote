@@ -360,10 +360,10 @@ final class TailscaleShareCard {
         if let ip=state.meshIP,state.remoteURL == nil {
             deviceNameLabel.stringValue=state.deviceName
             let enabled = state.directEnabled && state.directError == nil && state.directInterfaces.contains{$0.address == ip}
-            let info = enabled ? "VPN 直连  ·  \(ip):\(state.directPort)" : "VPN 已连接  ·  \(ip)"
+            let info = enabled ? lang.mesh("VPN 配对", "VPN pairing") + "  ·  \(ip):\(state.directPort)" : lang.mesh("VPN 已连接", "VPN connected") + "  ·  \(ip)"
             subtitleLabel.setPlainText(info,color:.secondaryLabelColor)
             tailscaleActionButton.isHidden=false
-            tailscaleActionButton.configure(title:enabled ? "显示配对码" : "直连设置",leadingSymbol:enabled ? "qrcode":"slider.horizontal.3")
+            tailscaleActionButton.configure(title:enabled ? lang.mesh("显示配对码", "Pairing code") : lang.mesh("直连设置", "Sharing settings"),leadingSymbol:enabled ? "qrcode":"slider.horizontal.3")
             tailscaleActionButton.onClick = { [weak self] in self?.openSharing?() }
             aiCopyButton.isHidden=true
             copyButton.isHidden=true
@@ -564,7 +564,7 @@ final class DirectShareCard: NSObject {
         iconBadge.configure(symbol: "network", tone: state.directEnabled ? .accent : .muted)
 
         if let error=state.directError {
-            subtitleLabel.stringValue = error.contains("in use") || error.contains("48") ? "端口已占用，请退出其他主机或更换端口" : lang.t("ai.directFailed")
+            subtitleLabel.stringValue = error.contains("in use") || error.contains("48") ? lang.mesh("端口已占用，请退出其他主机或更换端口", "Port in use. Quit the other host or change the port.") : lang.t("ai.directFailed")
             subtitleLabel.toolTip=error
             subtitleLabel.textColor = .systemOrange
             aiRow.isHidden = false

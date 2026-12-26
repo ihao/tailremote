@@ -181,7 +181,7 @@ final class MainWindowController: NSObject {
             MainActor.assumeIsolated { self?.model.refreshLocal() }
         }
         peerTimer?.invalidate()
-        peerTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
+        peerTimer = Timer.scheduledTimer(withTimeInterval: 8.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.refreshPeers(background: true) }
         }
     }

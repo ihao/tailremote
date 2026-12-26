@@ -105,7 +105,7 @@ struct TSAccess: Sendable {
         return try await connect()
     }
 
-    struct Node: Sendable {
+    struct Node: Sendable, Equatable {
         let ID: String
         let HostName: String?
         let DNSName: String

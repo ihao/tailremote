@@ -445,6 +445,8 @@ final class PeerRow {
 
     private let connectButton: ModernButton
     private let wakeButton: ModernButton
+    private let peerOptions = ModernButton(variant: .secondary, compact: true, title: "…")
+    private let meshRoute = HubTheme.makeLabel("", size: 11, color: .secondaryLabelColor)
 
     init(
         peer: DesktopPeer,
@@ -456,6 +458,7 @@ final class PeerRow {
         onConnect: @escaping (DesktopPeer) -> Void,
         onWake: @escaping (DesktopPeer) -> Void,
         onCopyURL: @escaping (DesktopPeer) -> Void,
+        onConfigure: @escaping (DesktopPeer) -> Void = { _ in },
         onOpenTroubleshooting: @escaping () -> Void
     ) {
         self.currentPeer = peer
@@ -518,6 +521,10 @@ final class PeerRow {
             guard let self else { return }
             self.onConnect(self.currentPeer)
         }
+        peerOptions.onClick = { [weak self] in
+            guard let self else { return }
+            onConfigure(self.currentPeer)
+        }
         wakeButton.onClick = { [weak self] in
             guard let self else { return }
             self.onWake(self.currentPeer)
@@ -527,11 +534,12 @@ final class PeerRow {
             nameButton,
             statusSubtitleStack,
             relaySubtitleButton,
-            directSubtitleStack
+            directSubtitleStack,
+            meshRoute
         ], orientation: .vertical, alignment: .leading, spacing: 2)
 
         let spacer = HubTheme.makeSpacer(priority: .init(1))
-        let row = HubTheme.makeStack([badge.view, textStack, spacer, connectButton, wakeButton], orientation: .horizontal, alignment: .centerY, spacing: 12)
+        let row = HubTheme.makeStack([badge.view, textStack, spacer, peerOptions, connectButton, wakeButton], orientation: .horizontal, alignment: .centerY, spacing: 12)
         view.addSubview(row)
         row.pinEdges(to: view, horizontal: 16, vertical: 10)
 
@@ -586,6 +594,10 @@ final class PeerRow {
         nameButton.toolTip = peer.url?.absoluteString ?? peer.mesh?.ip
         nameButton.customAccessibilityLabel = peer.name
 
+        peerOptions.isHidden = peer.mesh?.eligible != true
+        peerOptions.toolTip = lang.mesh("配对端口与离线唤醒", "Pairing port and wake settings")
+        peerOptions.customAccessibilityLabel = peerOptions.toolTip ?? ""
+        meshRoute.isHidden = true
         var activeSubtitle: NSView = statusSubtitleStack
         var statusToolTip: String?
         if copiedURL {
@@ -601,9 +613,16 @@ final class PeerRow {
         } else if let entry=peer.mesh, !incoming {
             statusDot.style = .fill(entry.online ? HubTheme.successGreen : NSColor.secondaryLabelColor)
             statusLabel.textColor = .secondaryLabelColor
-            let status = entry.online ? "VPN 在线  ·  " + entry.service.rawValue : "VPN 离线"
-            statusLabel.stringValue = [entry.os,entry.ip,status].filter{!$0.isEmpty}.joined(separator:"  ·  ")
-            statusToolTip = entry.dns
+            let (status, path) = entry.status(lang, viewing: isViewing)
+            statusLabel.stringValue = status
+            statusLabel.lineBreakMode = .byTruncatingMiddle
+            statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            meshRoute.stringValue = path
+            meshRoute.isHidden = path.isEmpty
+            meshRoute.lineBreakMode = .byTruncatingTail
+            meshRoute.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            meshRoute.toolTip = path
+            statusToolTip = [entry.dns, status, path].joined(separator: "\n")
         } else if incoming || !peer.available {
             statusDot.style = incoming ? .fill(.systemBlue) : .fill(.secondaryLabelColor, alpha: 0.45)
             statusLabel.textColor = .secondaryLabelColor
@@ -652,7 +671,7 @@ final class PeerRow {
             connectButton.isHidden=false
             connectButton.isLoading=false
             connectButton.variant = .secondary
-            connectButton.configure(title:"详情")
+            connectButton.configure(title:lang.mesh("详情", "Details"))
             connectButton.isEnabled=entry.service != .checking
         } else if showWake {
             wakeButton.configure(title: lang.t("devices.wake"))

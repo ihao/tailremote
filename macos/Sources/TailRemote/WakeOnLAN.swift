@@ -88,7 +88,7 @@ enum WakeOnLAN {
     private static let relaySession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
-        return URLSession(configuration: config)
+        return URLSession(configuration: config, delegate: MeshNoRedirect(), delegateQueue: nil)
     }()
 
     // MARK: - MAC Parsing & Magic Packet

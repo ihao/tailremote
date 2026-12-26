@@ -244,7 +244,7 @@ final class HubViewModel {
     }
 
     func makeState() -> HubState {
-        let incoming = Set(peers.compactMap { host.media.isControlled(by: $0.id) ? $0.id : nil })
+        let incoming = Set(peers.compactMap { isControlled(by: $0.id) ? $0.id : nil })
         return HubState(
             languageCode: AppLanguage.shared.resolvedCode,
             deviceName: deviceName,
@@ -339,6 +339,12 @@ final class HubViewModel {
     private var viewingEpoch: UInt64 = 0
     private var peerViewingUpdates: [String: (viewing: Bool, epoch: UInt64)] = [:]
     private var refreshInFlight = false
+    private var refreshQueued = false
+
+    func reloadMesh() {
+        if refreshInFlight { refreshQueued = true }
+        else { refreshPeers() }
+    }
 
     func refreshPeers(
         skipSync: Bool = false,
@@ -363,6 +369,10 @@ final class HubViewModel {
             self?.refreshInFlight = false
             self?.discovering = false
             completion?()
+            if self?.refreshQueued == true {
+                self?.refreshQueued = false
+                self?.refreshPeers()
+            }
         }
         let afterSync: @MainActor () -> Void = { [weak self] in
             guard let self else {
@@ -385,7 +395,7 @@ final class HubViewModel {
                 Task { @MainActor in
                     await MeshDiscovery.probe(snapshot) { entry in
                         guard self.host.mesh == snapshot, let i=self.peers.firstIndex(where:{$0.id==entry.id}) else {return}
-                        self.peers[i] = entry.desktop
+                        self.peers[i] = self.reconcileViewing([entry.desktop], since: startEpoch)[0]
                         self.onPeersUpdated(self.peers)
                     }
                     finish()
@@ -457,12 +467,9 @@ final class HubViewModel {
             guard let recent = peerViewingUpdates[p.id], recent.epoch > startEpoch, recent.viewing != p.viewing else {
                 return p
             }
-            return DesktopPeer(
-                id: p.id, name: p.name, available: p.available,
-                latencyMs: p.latencyMs, networkPath: p.networkPath,
-                viewing: recent.viewing, deviceType: p.deviceType, url: p.url,
-                lan: p.lan, lastSeen: p.lastSeen
-            )
+            var updated = p
+            updated.viewing = recent.viewing
+            return updated
         }
     }
 
@@ -723,7 +730,7 @@ final class HubViewModel {
 
     func refreshViewingPeers() {
         let targets = peers.compactMap { peer -> (String, URL)? in
-            guard peer.available, peer.viewing, let url = peer.url else { return nil }
+            guard peer.mesh == nil, peer.available, peer.viewing, let url = peer.url else { return nil }
             return (peer.id, url)
         }
         guard !targets.isEmpty else { return }
@@ -739,19 +746,22 @@ final class HubViewModel {
     }
 
     func isControlled(by peerID: String) -> Bool {
-        host.media.isControlled(by: peerID)
+        if host.media.isControlled(by: peerID) { return true }
+        guard let entry = peers.first(where: { $0.id == peerID })?.mesh, entry.online, entry.eligible else { return false }
+        return host.media.hasDirectViewer(address: entry.ip)
     }
 
     func explain(_ peer:MeshEntry) {
         let alert=NSAlert()
-        alert.messageText=peer.name+"  ·  "+peer.service.rawValue
+        let lang = AppLanguage.shared
+        alert.messageText = peer.name + "  ·  " + peer.service.title
         switch peer.service{
-        case .offline:alert.informativeText="此设备仍在列表中。连接 Tailscale 后会自动更新。"
-        case .proxy:alert.informativeText="系统代理未绕过该地址。为保护配对信息，未向代理发送请求。"
-        case .visible:alert.informativeText=peer.sameOwner ? "已从 Tailscale 读取此设备。只对同账号的 Mac、Windows 和 Linux 桌面检查远控服务。" : "此设备在你的 VPN 列表中。只检查同账号桌面的远控服务。"
-        default:alert.informativeText="VPN 在线，但未确认 \(peer.ip) 的 TailRemote 服务。请在该设备上打开 TailRemote，开启 LAN / VPN 并检查 TCP 7444 的防火墙规则。首次连接需要被控端的配对码。"
+        case .offline:alert.informativeText=lang.mesh("此设备仍在列表中。连接 Tailscale 后会自动更新。","This device remains listed. Reconnect Tailscale to update.")
+        case .proxy:alert.informativeText=lang.mesh("系统代理未绕过该地址。为保护配对信息，未向代理发送请求。","Check proxy exclusions before pairing.")
+        case .visible:alert.informativeText=lang.mesh("只对同账号、无标签且地址有效的桌面设备检查远控服务。","Checks are limited to eligible, untagged desktops on your account.")
+        default:alert.informativeText=lang.mesh("VPN 在线。请在 \(peer.ip) 开启 LAN / VPN 并检查 TCP \(peer.port)。首次连接需要配对码。", "Enable LAN / VPN on \(peer.ip) and check TCP \(peer.port). Initial connection requires a pairing code.")
         }
-        alert.addButton(withTitle:"知道了")
+        alert.addButton(withTitle:lang.mesh("知道了", "OK"))
         // A button can also be invoked while the app has no key window.
         if let win=NSApp.windows.first(where: { $0 is HubWindow && $0.isVisible }) {
             guard win.attachedSheet == nil else {return}
@@ -772,16 +782,23 @@ final class HubViewModel {
         guard !peer.available, !peer.lan.isEmpty, !wakingPeerIDs.contains(peer.id) else { return }
         let peerID = peer.id
         let targetLANs = peer.lan
-        let onlineSnapshot = peers
+        let onlineSnapshot = peers.filter { $0.mesh == nil || $0.mesh?.service == .https }
         let localName = deviceName
         wakingPeerIDs.append(peerID)
         peerWakeFeedback[peerID] = nil
         wakeFeedbackWork[peerID]?.cancel()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let wakeResult = Result {
-                try WakeOnLAN.wakeInterfaces(
+                var relays = onlineSnapshot
+                if let entry = peer.mesh {
+                    let live = try MeshDiscovery.list()
+                    guard let target = live.target(named: entry.id), target.mesh?.matchesTarget(entry) == true,
+                          target.lan == targetLANs else { throw PlatformError("Network changed.", status: 409) }
+                    relays = live.validRelays(onlineSnapshot)
+                }
+                return try WakeOnLAN.wakeInterfaces(
                     targetLANs,
-                    onlinePeers: onlineSnapshot,
+                    onlinePeers: relays,
                     localDeviceName: localName
                 )
             }

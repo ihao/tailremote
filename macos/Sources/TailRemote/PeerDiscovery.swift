@@ -15,7 +15,7 @@ struct DesktopPeer: Sendable, Equatable {
     let lastSeen: Date?
 
     var primaryLAN: LANInterface? { lan.first }
-    var canWake: Bool { !lan.isEmpty }
+    var canWake: Bool { !lan.isEmpty && mesh?.online != true }
 
     init(
         id: String,
@@ -214,7 +214,7 @@ enum PeerDiscovery {
     }
 
     @inline(never)
-    private static func parseOnlinePeer(
+    static func parseOnlinePeer(
         data: Data, response: URLResponse, node: TSAccess.Node, url: URL,
         cached: CachedPeerWOL?, latencyMs: Int
     ) -> DesktopPeer? {

@@ -1,37 +1,160 @@
 import Foundation
+
 enum HeadscaleChecks {
     static func run() throws {
-        let me:[String:Any]=["ID":"own","HostName":"Self","OS":"macOS","TailscaleIPs":["100.99.1.3"],"UserID":1,"Online":true,"DNSName":"self.mesh.example.test."]
-        func node(_ i:Int,_ os:String,_ online:Bool,_ owner:Int=1) -> [String:Any] {
-            ["ID":String(i),"HostName":"host-\(i)","UserID":owner,"OS":os,"TailscaleIPs":["100.99.1.\(i)"],"Online":online,"DNSName":"host-\(i).mesh.example.test."]
+        let me: [String: Any] = [
+            "ID": "own", "HostName": "Self", "OS": "macOS", "TailscaleIPs": ["100.99.1.3"], "UserID": 1, "Online": true,
+            "DNSName": "self.mesh.example.test.",
+        ]
+        func node(_ i: Int, _ os: String, _ online: Bool, _ owner: Int = 1) -> [String: Any] {
+            [
+                "ID": String(i), "HostName": "host-\(i)", "UserID": owner, "OS": os, "TailscaleIPs": ["100.99.1.\(i)"],
+                "Online": online, "DNSName": "host-\(i).mesh.example.test.",
+            ]
         }
-        var n:[String:Any]=["BackendState":"Running","TUN":true,"Self":me,"CertDomains":NSNull(),"CurrentTailnet":["Name":"control.example.test","MagicDNSSuffix":"mesh.example.test"],
-        "Peer":["p1":node(5,"windows",true),"p2":node(6,"iOS",true),"p3":node(7,"macOS",false),"p4":node(8,"linux",true,2),"p5":node(9,"other",true)]]
-        func read() throws -> Mesh {try MeshDiscovery.parse(JSONSerialization.data(withJSONObject:n), trusted: HeadscaleNetwork(name:"control.example.test",suffix:"mesh.example.test"))}
-        let first=try read()
-        precondition(!first.nativeHTTPS && first.peers.count==5 && first.peers.filter(\.online).count==4)
-        precondition(first.peers.filter{$0.service == .checking}.count==1)
-        precondition(first.peers.filter{$0.service == .visible}.count==3)
-        precondition(first.peers.allSatisfy{$0.url==nil})
-        n["CertDomains"]=["self.mesh.example.test"]
-        let second=try read();precondition(second.nativeHTTPS && second.peers==first.peers)
-        n["CurrentTailnet"]=["Name":"example.org","MagicDNSSuffix":"mesh.example.test"]
-        do {_=try read();preconditionFailure()} catch DiscoveryIssue.other{}
-        precondition(MeshDiscovery.vpnAddress(["127.0.0.1","100.64.99.256","100.128.1.3","100.64.1.0/path"]) == nil)
-        precondition(MeshDiscovery.vpnAddress(["::1","100.99.1.5"])=="100.99.1.5")
+        var n: [String: Any] = [
+            "BackendState": "Running", "TUN": true, "Self": me, "CertDomains": NSNull(),
+            "CurrentTailnet": ["Name": "control.example.test", "MagicDNSSuffix": "mesh.example.test"],
+            "Peer": [
+                "p1": node(5, "windows", true), "p2": node(6, "iOS", true), "p3": node(7, "macOS", false),
+                "p4": node(8, "linux", true, 2), "p5": node(9, "other", true),
+            ],
+        ]
+        func read() throws -> Mesh {
+            try MeshDiscovery.parse(
+                JSONSerialization.data(withJSONObject: n),
+                trusted: HeadscaleNetwork(name: "control.example.test", suffix: "mesh.example.test"))
+        }
+        let first = try read()
+        precondition(!first.nativeHTTPS && first.peers.count == 5 && first.peers.filter(\.online).count == 4)
+        precondition(first.peers.filter { $0.service == .checking }.count == 1)
+        precondition(first.peers.filter { $0.service == .visible }.count == 3)
+        precondition(first.peers.allSatisfy { $0.url == nil })
+        n["CertDomains"] = ["self.mesh.example.test"]
+        let second = try read()
+        precondition(second.nativeHTTPS && second.peers == first.peers)
+        n["CurrentTailnet"] = ["Name": "example.org", "MagicDNSSuffix": "mesh.example.test"]
+        do {
+            _ = try read()
+            preconditionFailure()
+        } catch DiscoveryIssue.other {}
+        precondition(MeshDiscovery.vpnAddress(["127.0.0.1", "100.64.99.256", "100.128.1.3", "100.64.1.0/path"]) == nil)
+        precondition(MeshDiscovery.vpnAddress(["::1", "100.99.1.5"]) == "100.99.1.5")
         let code = DirectNetworkConfig.generateToken()
         precondition(DirectNetworkConfig.isShortToken(code))
-        precondition(DirectNetworkConfig.tokenMatches(code.lowercased(),expected:code))
-        precondition(!DirectNetworkConfig.tokenMatches("?",expected:code))
-        precondition(DirectNetwork.qrURL(ip:"100.99.1.3",port:7444,token:code).hasPrefix("HTTP://100.99.1.3:7444/T/"))
+        precondition(DirectNetworkConfig.tokenMatches(code.lowercased(), expected: code))
+        precondition(!DirectNetworkConfig.tokenMatches("?", expected: code))
+        precondition(
+            DirectNetwork.qrURL(ip: "100.99.1.3", port: 7444, token: code).hasPrefix("HTTP://100.99.1.3:7444/T/"))
         precondition(DirectNetwork.isPrivatePeer("100.99.1.3") && DirectNetwork.isPrivatePeer("192.168.1.2"))
         precondition(!DirectNetwork.isPrivatePeer("8.8.8.8") && !DirectNetwork.isPrivatePeer("100.128.0.1"))
         precondition(TSAccess.localPort == 17582 && !DirectNetworkConfig.isValidPort(17582))
         precondition(!DirectNetworkConfig.isValidPort(7443) && DirectNetworkConfig.isValidPort(7444))
         precondition(LocalKeyStore.isValidKey(LocalKeyStore.generateKey()))
-        precondition(DirectNetworkConfig(dictionary:DirectNetworkConfig(enabled:true,token:code).dictionary)?.token == code)
-        n["CurrentTailnet"]=["Name":"control.example.test","MagicDNSSuffix":"mesh.example.test"]
-        n["TUN"]=false
-        do {_=try read();preconditionFailure()} catch DiscoveryIssue.connection{}
+        precondition(
+            DirectNetworkConfig(dictionary: DirectNetworkConfig(enabled: true, token: code).dictionary)?.token == code)
+        n["CurrentTailnet"] = ["Name": "control.example.test", "MagicDNSSuffix": "mesh.example.test"]
+        try checkDetails(n, base: first)
+        n["TUN"] = false
+        do {
+            _ = try read()
+            preconditionFailure()
+        } catch DiscoveryIssue.connection {}
+    }
+
+    private static func checkDetails(_ input: [String: Any], base: Mesh) throws {
+        let trust = HeadscaleNetwork(name: "control.example.test", suffix: "mesh.example.test")!
+        precondition(trust.accepts(host: "machine.mesh.example.test"))
+        for invalid in [
+            "bad.host.mesh.example.test", "bad/host.mesh.example.test", "machine.mesh.example.test.evil",
+            "-host.mesh.example.test",
+        ] {
+            precondition(!trust.accepts(host: invalid))
+        }
+        let encoded = try JSONSerialization.data(withJSONObject: input)
+        do {
+            _ = try MeshDiscovery.parse(encoded, trusted: nil)
+            preconditionFailure()
+        } catch DiscoveryIssue.other {}
+        var state = input
+        var nodes = state["Peer"] as! [String: [String: Any]]
+        nodes["p1"]!["Active"] = true
+        nodes["p1"]!["Relay"] = "test"
+        nodes["p3"]!["LastSeen"] = "2026-01-02T00:00:00Z"
+        nodes["p4"]!["Tags"] = ["tag:demo"]
+        nodes["p4"]!["UserID"] = 1
+        state["Peer"] = nodes
+        func parse() throws -> Mesh {
+            try MeshDiscovery.parse(JSONSerialization.data(withJSONObject: state), trusted: trust)
+        }
+        let mesh = try parse()
+        precondition(mesh.peers.count == base.peers.count)
+        precondition(mesh.peers.first(where: { $0.id == "8" })?.service == .visible)
+        var online = mesh.peers.first(where: { $0.id == "5" })!
+        var asleep = mesh.peers.first(where: { $0.id == "7" })!
+        precondition(online.networkPath == "relay:test" && asleep.desktop.lastSeen != nil)
+        precondition(!asleep.desktop.canWake)
+        nodes["p1"]!["Active"] = false
+        state["Peer"] = nodes
+        let idle = try parse()
+        precondition(idle.peers.first(where: { $0.id == "5" })?.networkPath == nil)
+        nodes["p1"]!["CurAddr"] = "192.0.2.1:1234"
+        nodes["p1"]!["Active"] = true
+        state["Peer"] = nodes
+        let direct = try parse()
+        precondition(direct.peers.first(where: { $0.id == "5" })?.networkPath == "direct")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tailremote-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("mesh.json")
+        let mac = "02:11:22:33:44:55"
+        let adapter = MeshPreferences.manualInterface(mac: mac, address: "192.168.1.20/24")!
+        precondition(adapter.broadcast == "192.168.1.255")
+        for address in ["192.168.1.255/24", "192.168.1.0/24", "192.168.1.1/8", "8.8.8.8/24", "10.1.1.1/32"] {
+            precondition(MeshPreferences.manualInterface(mac: mac, address: address) == nil)
+        }
+        precondition(MeshPreferences.manualInterface(mac: "ff:ff:ff:ff:ff:ff", address: "10.0.1.20/24") == nil)
+        precondition(MeshPreferences.url(network: trust, owner: "2", device: "own") != mesh.scope)
+        do {
+            try MeshPreferences(port: 17582).save(id: "7", to: url)
+            preconditionFailure()
+        } catch DiscoveryIssue.invalid {}
+        try MeshPreferences(port: 8765, manualLAN: adapter).save(id: "7", to: url)
+        let prefs = MeshPreferences.load(url)
+        precondition(prefs["5"] == nil && prefs["7"]?.manualLAN == adapter && prefs["7"]?.port == 8765)
+        asleep.preferences = prefs["7"]!
+        precondition(asleep.desktop.canWake)
+        var localSent = false
+        _ = try WakeOnLAN.wakeInterfaces(
+            asleep.desktop.lan, onlinePeers: [], localDeviceName: "test",
+            localLANs: [adapter],
+            localSender: { address, dest in
+                localSent = address == mac && dest == "192.168.1.255"
+            })
+        precondition(localSent)
+        let baseURL = online.node!.url!
+        let data = try JSONSerialization.data(
+            withJSONObject: [
+                "service": "tailremote", "name": "host-5",
+                "deviceType": "desktop", "lan": [adapter.dictionary], "viewing": true,
+            ] as [String: Any])
+        let response = HTTPURLResponse(url: baseURL, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let https = PeerDiscovery.parseOnlinePeer(
+            data: data, response: response, node: online.node!,
+            url: baseURL, cached: nil, latencyMs: 14)!
+        online.applyHTTPS(https)
+        let payload = mesh.payload([online.desktop, asleep.desktop])
+        let row = payload.first(where: { $0["id"] as? String == "5" })!
+        precondition(payload.count == 5 && row["latencyMs"] as? Int == 14 && row["viewing"] as? Bool == true)
+        precondition(row["networkPath"] as? String == "relay:test" && row["url"] as? String == baseURL.absoluteString)
+        precondition(payload.first(where: { $0["id"] as? String == "7" })?["url"] as? String == "")
+        precondition(online.desktop.lan == [adapter] && !online.desktop.canWake)
+        WakeOnLAN.cacheOnlinePeers([online.desktop], to: url)
+        precondition(WakeOnLAN.loadCachedPeers(from: url)["5"]?.lan == [adapter])
+        online.preferences = prefs["7"]!
+        online.service = .direct
+        precondition(online.url?.port == 8765 && !online.matchesTarget(mesh.peers.first(where: { $0.id == "5" })!))
+        precondition(MeshDiscovery.isPairingPage(Data("<html>TailRemote token".utf8)))
+        precondition(!MeshDiscovery.isPairingPage(Data("<html>Proxy error".utf8)))
     }
 }

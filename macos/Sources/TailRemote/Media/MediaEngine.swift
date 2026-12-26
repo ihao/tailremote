@@ -182,6 +182,10 @@ final class MediaEngine {
         sessions.values.contains { $0.viewer?.ID == nodeID }
     }
 
+    func hasDirectViewer(address: String) -> Bool {
+        !address.isEmpty && sessions.values.contains { $0.direct && $0.ownerClientIP == address }
+    }
+
     func hasViewer(address: String?) -> Bool {
         guard let address else { return false }
         return sessions.values.contains { $0.viewer?.TailscaleIPs?.contains(address) == true }

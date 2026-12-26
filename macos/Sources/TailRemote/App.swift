@@ -15,7 +15,6 @@ enum TailRemoteApp {
         if CommandLine.arguments.count == 1 {
             TailRemoteCLI.activateExistingIfRunning()
         }
-        AppLanguage.shared.overrideCode = "zh-Hans"
         PlatformStatusCache.shared.invalidate()
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -69,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         quitItem.keyEquivalentModifierMask = .command
         quitItem.target = target ?? NSApplication.shared
-        let refresh = NSMenuItem(title:"刷新设备",action:#selector(refreshMesh),keyEquivalent:"r")
+        let refresh = NSMenuItem(title:AppLanguage.shared.mesh("刷新设备", "Refresh devices"),action:#selector(refreshMesh),keyEquivalent:"r")
         refresh.target = target
         appMenu.addItem(refresh)
         appMenu.addItem(quitItem)
@@ -341,10 +340,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return [item]
         }
         return peers.map { peer in
-            let incoming = host.media.isControlled(by: peer.id)
+            let incoming = hubModel?.isControlled(by: peer.id) ?? host.media.isControlled(by: peer.id)
             let title: String
             if incoming { title = AppLanguage.t("menu.controlling", ["name": peer.name]) }
-            else if let node = peer.mesh { title = peer.name + "   ·   " + (node.online ? node.service.rawValue : "VPN 离线") }
+            else if let node = peer.mesh { title = peer.name + "   ·   " + node.service.title }
             else if peer.available { title = peer.name }
             else { title = AppLanguage.t("menu.unavailable", ["name": peer.name]) }
             let item = NSMenuItem(title: title,
@@ -450,6 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     guard let self, self.menuDiscoveryGen == gen, let menu=self.openMenu,
                           let i=self.peers.firstIndex(where:{$0.id==entry.id}) else {return}
                     self.peers[i] = entry.desktop
+                    self.host.meshRows = self.peers
                     self.updatePeerItemsInPlace(in:menu)
                 }
             }
@@ -657,14 +657,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let node = peers.first(where: { $0.id == id })?.mesh {
             Task { [self] in
                 let verified = await Task.detached {await MeshDiscovery.revalidate(node)}.value
-                guard let url=verified, self.peers.contains(where:{$0.id == id && $0.mesh == node}) else {
+                guard let url=verified, self.peers.contains(where:{$0.id == id && $0.mesh?.matchesTarget(node) == true && $0.url == url}) else {
                     presentError(PlatformError("设备或代理状态有变化，请刷新后重试。",status:409))
                     self.hubModel?.refreshPeers()
                     return
                 }
                 self.openViewerURL(url, peerName:node.name) { [weak self] result in
                     self?.openingPeerIDs.removeAll {$0 == id}
-                    if result.opened {self?.recent[id]=node.dns}
+                    guard result.opened, let self else { return }
+                    node.rememberHost()
+                    // Only an authenticated HTTPS service can confirm an active session.
+                    // Opening a pairing page is not proof of a remote desktop connection.
+                    if node.service == .https {
+                        Task { [weak self] in
+                            try? await Task.sleep(for: .seconds(2))
+                            self?.hubModel?.reloadMesh()
+                        }
+                    }
                 }
             }
             return
@@ -729,6 +738,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 onOpenPeer: { [weak self] peer in self?.openPeer(id: peer.id, fallbackTitle: peer.name) },
                 onPeersUpdated: { [weak self] found in
                     self?.peers = found
+                    self?.host.meshRows = found
                     self?.discoveryMessage = AppLanguage.t("menu.noPeers")
                     if let menu=self?.openMenu {self?.updatePeerItemsInPlace(in:menu)}
                 },

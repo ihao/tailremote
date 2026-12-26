@@ -41,6 +41,19 @@ enum TailRemoteCLI {
             if let error = str(direct,"error") {print("direct error",error)}
             emitPeers(stream:stdout)
             code = 0
+        case "--check-network":
+            Task { @MainActor in
+                do {
+                    let mesh = try await Task.detached { try MeshDiscovery.list() }.value
+                    print("Visible peers:", mesh.peers.count, "online:", mesh.peers.filter(\.online).count)
+                    await MeshDiscovery.probe(mesh, persist: false) { row in
+                        print(row.os, row.service.code, row.networkPath ?? "unknown",
+                              row.latencyMs.map { "\($0) ms" } ?? "no response time")
+                    }
+                    exit(0)
+                } catch { exit(fail("No trusted, active Tailscale network.")) }
+            }
+            dispatchMain()
         case "--test-parser":
             do {try HeadscaleChecks.run();print("Device list, address, QR and configuration checks passed");code=0}
             catch {code=fail("Headscale self-test failed")}
@@ -215,8 +228,18 @@ enum TailRemoteCLI {
     @inline(never)
     private static func discoverPeerLines() -> (lines: [String], error: String?) {
         do {
-            if let mesh = try? MeshDiscovery.list() {
-                return (mesh.peers.map { $0.name + "  " + $0.ip + ($0.online ? "  VPN online" : "  VPN offline") },nil)
+            if HeadscaleSecrets.production {
+                guard case .response(200, let data?) = localRequest(method: "GET", path: "/api/peers", body: nil),
+                      let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                    return ([], "Local discovery unavailable")
+                }
+                return (rows.map { row in
+                    let states = [(row["name"] as? String), (row["ip"] as? String),
+                        (row["online"] as? Bool == true ? "VPN online" : "VPN offline"),
+                        row["service"] as? String, row["networkPath"] as? String,
+                        (row["latencyMs"] as? Int).map { "\($0) ms" }, row["lastSeen"] as? String]
+                    return states.compactMap { $0 }.joined(separator: "  ")
+                }, nil)
             }
             let nodes = try TSAccess.peersSync()
             let peers = try PeerDiscovery.discoverSync(recent: [:], nodes: nodes)
@@ -400,6 +423,16 @@ enum TailRemoteCLI {
             return fail("Invalid broadcast IPv4 address: " + broadcastOverride)
         }
 
+        if HeadscaleSecrets.production, WakeOnLAN.normalizeMAC(target) == nil {
+            var request = ["peer": target]
+            if let broadcastOverride { request["broadcast"] = broadcastOverride }
+            guard let body = try? JSONSerialization.data(withJSONObject: request),
+                  case .response(let status, let data) = localRequest(method: "POST", path: "/api/wake", body: body, timeout: 15)
+            else { return failC("Local host unavailable.") }
+            guard status == 200 else { return fail(extractError(data) ?? "Wake failed.") }
+            out("Wake packet sent.")
+            return 0
+        }
         let cached = WakeOnLAN.findCachedPeer(matching: target)
         let targetInterfaces = WakeOnLAN.resolveInterfaces(for: target, cached: cached)
         let rawMAC = WakeOnLAN.normalizeMAC(target)

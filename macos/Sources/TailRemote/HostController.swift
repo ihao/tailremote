@@ -24,7 +24,12 @@ final class HostController {
         return await self.dropProbe.pasteAt(normX: normX, normY: normY, displayID: displayID)
     }
     var deviceName: String { Host.current().localizedName ?? "Mac" }
-    var mesh: Mesh?
+    var mesh: Mesh? {
+        didSet {
+            if oldValue?.scope != mesh?.scope { meshRows = [] }
+        }
+    }
+    var meshRows: [DesktopPeer] = []
     var access: TSAccess?
     var peersDiscoverer: (@Sendable ([TSAccess.Node], Bool) async throws -> [[String: Any]])?
     var networkError: String?
@@ -238,9 +243,15 @@ final class HostController {
             case ("GET", "/api/peers"):
                 guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
                 if req.local, let mesh {
-                    response = mesh.peers.map { peer -> [String:Any] in
-                        ["id":peer.id, "name":peer.name, "os":peer.os, "ip":peer.ip, "online":peer.online]
+                    if req.query["refresh"] == "1" {
+                        var updated = mesh.peers.map(\.desktop)
+                        await MeshDiscovery.probe(mesh) { entry in
+                            if let i = updated.firstIndex(where: { $0.id == entry.id }) { updated[i] = entry.desktop }
+                        }
+                        guard self.mesh == mesh else { throw PlatformError("Network changed.", status: 409) }
+                        meshRows = updated
                     }
+                    response = mesh.payload(meshRows)
                     break
                 }
                 guard let access, access.online else {
