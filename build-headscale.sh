@@ -30,7 +30,7 @@ grep -Fq '__TAILREMOTE_I18N_BASE__' web/i18n.js
 printf '%s\n' 'globalThis.__TAILREMOTE_I18N_BASE__ = "/i18n";' | cat - web/i18n.js > "$resources/Web/i18n.js"
 cp LICENSE THIRD_PARTY_LICENSES.md HEADSCALE.md "$resources/"
 cp tailrtc/.deps/src/mbedtls-3.6.8/LICENSE "$resources/MBEDTLS-LICENSE.txt"
-COPYFILE_DISABLE=1 tar -czf "$resources/Source.tar.gz" --exclude=.build --exclude=.deps --exclude=__pycache__ --exclude=.DS_Store macos/Sources macos/Tests macos/Package.swift macos/Packaging tailrtc web shared LICENSE THIRD_PARTY_LICENSES.md HEADSCALE.md build-headscale.sh swift-task.sh
+COPYFILE_DISABLE=1 tar -czf "$resources/Source.tar.gz" --exclude=.build --exclude=.deps --exclude=__pycache__ --exclude=.DS_Store macos/Sources macos/Tests macos/Package.swift macos/Packaging tailrtc web shared LICENSE THIRD_PARTY_LICENSES.md HEADSCALE.md build-headscale.sh swift-task.sh updates scripts/ahao-follow.py tests/macos/test_ahao_follow.py
 if [[ -n "${HEADSCALE_SIGN_IDENTITY:-}" ]]; then
     codesign --force --options runtime --timestamp --sign "$HEADSCALE_SIGN_IDENTITY" "$app"
 else

@@ -1,3 +1,7 @@
+> **macOS · Headscale edition**  [独立版使用与构建说明](HEADSCALE.md) · [分支差异](https://github.com/ihao/tailremote/compare/main...ahao)
+>
+> The upstream download links below install the official build. Use the instructions above to build this fork.
+
 <div align="center">
 
 <br />
