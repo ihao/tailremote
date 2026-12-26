@@ -152,7 +152,7 @@ extension AppUpdater {
 
     @inline(never)
     nonisolated static func verifyAndStageUpdate(
-        zipURL: URL, expectedHex: String, installedApp: InstalledAppBundle
+        zipURL: URL, expectedHex: String, installedApp: InstalledAppBundle, expectedVersion: String? = nil
     ) throws -> (stageDir: URL, extractedApp: URL) {
         try verifySHA256(fileURL: zipURL, expectedHex: expectedHex)
         let stageDir = FileManager.default.temporaryDirectory
@@ -160,6 +160,18 @@ extension AppUpdater {
         try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
         do {
             let extractedApp = try extractAndVerifyApp(zipURL: zipURL, into: stageDir, installedApp: installedApp)
+            if HeadscaleSecrets.production {
+                guard let expectedVersion,
+                      InstalledAppBundle.validate(appBundleURL: extractedApp)?.version == expectedVersion,
+                      let team = codeSigningTeamID(for: installedApp.bundleURL),
+                      team == codeSigningTeamID(for: extractedApp) else {
+                    throw NSError(domain: "HeadscaleUpdates", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "Unexpected Headscale version or signing team."
+                    ])
+                }
+                try HeadscaleUpdates.requireDeveloperID(installedApp.bundleURL)
+                try HeadscaleUpdates.requireDeveloperID(extractedApp)
+            }
             return (stageDir, extractedApp)
         } catch {
             try? FileManager.default.removeItem(at: stageDir)
@@ -312,7 +324,7 @@ extension AppUpdater {
         plist="$app/Contents/Info.plist"
         [ -f "$plist" ] && [ ! -L "$plist" ] || return 1
         bid=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$plist" 2>/dev/null) || return 1
-        [ "$bid" = "com.reddawn.tailremote" ] || return 1
+        [ "$bid" = "\(InstalledAppBundle.expectedBundleIdentifier)" ] || return 1
         ptype=$(/usr/libexec/PlistBuddy -c "Print :CFBundlePackageType" "$plist" 2>/dev/null) || return 1
         [ "$ptype" = "APPL" ] || return 1
         exec_name=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist" 2>/dev/null) || return 1

@@ -148,7 +148,7 @@ enum SemVer {
 }
 
 struct InstalledAppBundle: Equatable, Sendable {
-    static let expectedBundleIdentifier = "com.reddawn.tailremote"
+    static let expectedBundleIdentifier = HeadscaleSecrets.production ? HeadscaleSecrets.bundleID : "com.reddawn.tailremote"
     static let expectedPackageType = "APPL"
 
     let bundleURL: URL
@@ -235,11 +235,17 @@ struct InstalledAppBundle: Equatable, Sendable {
               SemVer.parseStrict(rawVersion) != nil else {
             return nil
         }
+        let version: String
+        if HeadscaleSecrets.production {
+            guard bundleExec == "TailRemoteHeadscale", let build = plist["CFBundleVersion"] as? String,
+                  let value = HeadscaleUpdates.version(rawVersion, build: build) else { return nil }
+            version = value
+        } else { version = rawVersion }
         return InstalledAppBundle(
             bundleURL: appBundleURL,
             executableURL: execURL,
             executableName: bundleExec,
-            version: rawVersion
+            version: version
         )
     }
 }

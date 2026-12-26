@@ -20,7 +20,7 @@ cp macos/Packaging/Info.plist "$app/Contents/"
 cp macos/Packaging/TailRemote.icns "$resources/"
 cp macos/Packaging/local.naban.TailRemoteHeadscale.daemon.plist "$app/Contents/Library/LaunchDaemons/"
 cp "$product/TailRemote" "$bin"
-if [[ -f .headscale-local.plist ]]; then
+if [[ -f .headscale-local.plist && -z "${HEADSCALE_SIGN_IDENTITY:-}" ]]; then
     plutil -lint .headscale-local.plist
     cp .headscale-local.plist "$resources/HeadscaleNetwork.plist"
 fi
@@ -31,7 +31,11 @@ printf '%s\n' 'globalThis.__TAILREMOTE_I18N_BASE__ = "/i18n";' | cat - web/i18n.
 cp LICENSE THIRD_PARTY_LICENSES.md HEADSCALE.md "$resources/"
 cp tailrtc/.deps/src/mbedtls-3.6.8/LICENSE "$resources/MBEDTLS-LICENSE.txt"
 COPYFILE_DISABLE=1 tar -czf "$resources/Source.tar.gz" --exclude=.build --exclude=.deps --exclude=__pycache__ --exclude=.DS_Store macos/Sources macos/Tests macos/Package.swift macos/Packaging tailrtc web shared LICENSE THIRD_PARTY_LICENSES.md HEADSCALE.md build-headscale.sh swift-task.sh
-codesign --force --options runtime --timestamp=none --sign - "$app"
+if [[ -n "${HEADSCALE_SIGN_IDENTITY:-}" ]]; then
+    codesign --force --options runtime --timestamp --sign "$HEADSCALE_SIGN_IDENTITY" "$app"
+else
+    codesign --force --options runtime --timestamp=none --sign - "$app"
+fi
 codesign --verify --deep --strict "$app"
 "$bin" --test-parser
 printf '%s\n' "$app"

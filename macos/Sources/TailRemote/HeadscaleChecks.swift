@@ -55,6 +55,7 @@ enum HeadscaleChecks {
             DirectNetworkConfig(dictionary: DirectNetworkConfig(enabled: true, token: code).dictionary)?.token == code)
         n["CurrentTailnet"] = ["Name": "control.example.test", "MagicDNSSuffix": "mesh.example.test"]
         try checkDetails(n, base: first)
+        try checkUpdates()
         n["TUN"] = false
         do {
             _ = try read()
@@ -156,5 +157,27 @@ enum HeadscaleChecks {
         precondition(online.url?.port == 8765 && !online.matchesTarget(mesh.peers.first(where: { $0.id == "5" })!))
         precondition(MeshDiscovery.isPairingPage(Data("<html>TailRemote token".utf8)))
         precondition(!MeshDiscovery.isPairingPage(Data("<html>Proxy error".utf8)))
+    }
+
+    private static func checkUpdates() throws {
+        let version = HeadscaleUpdates.version("2.5.0", build: "25003")!
+        precondition(SemVer.isNewer(version, than: "2.5.0.25002"))
+        precondition(!SemVer.isNewer("2.5.0.25001", than: "2.5.0.25002"))
+        precondition(HeadscaleUpdates.version("2.5.0", build: "25003-beta") == nil)
+        let path =
+            "https://github.com/ihao/tailremote/releases/download/ahao-v\(version)/TailRemote-Headscale-macOS.zip"
+        func release(_ url: String, digest: String = String(repeating: "a", count: 64)) -> UpdateRelease {
+            UpdateRelease(version: version, notes: "", urls: [URL(string: url)!], sha256: digest)
+        }
+        precondition(HeadscaleUpdates.allows(release(path)))
+        precondition(!HeadscaleUpdates.allows(release(path, digest: "bad")))
+        precondition(!HeadscaleUpdates.allows(release(path.replacingOccurrences(of: "/ihao/", with: "/other/"))))
+        precondition(!HeadscaleUpdates.allows(release(path.replacingOccurrences(of: "https:", with: "http:"))))
+        if HeadscaleSecrets.production {
+            precondition(AppUpdater.manifestURL == HeadscaleUpdates.manifest)
+            precondition(InstalledAppBundle.expectedBundleIdentifier == HeadscaleSecrets.bundleID)
+            let installed = InstalledAppBundle.resolve(executableURL: InstalledAppBundle.currentProcessExecutableURL())
+            precondition(installed != nil && installed?.executableName == "TailRemoteHeadscale")
+        }
     }
 }

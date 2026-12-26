@@ -6,7 +6,8 @@ final class AppUpdater {
     static let shared = AppUpdater()
     static let didChangeNotification = Notification.Name("TailRemoteAppUpdaterDidChange")
 
-    nonisolated static let manifestURL = URL(string: "https://updates.tailremote.com/latest.json")!
+    nonisolated static let manifestURL = HeadscaleSecrets.production
+        ? HeadscaleUpdates.manifest : URL(string: "https://updates.tailremote.com/latest.json")!
     private static let appBundleRequiredMessage = "Automatic updates are only available when running from TailRemote.app."
 
     enum State: Equatable {
@@ -122,7 +123,8 @@ final class AppUpdater {
     }
 
     func checkIfStale(minInterval: TimeInterval = 5 * 60) {
-        guard now().timeIntervalSince(lastCheckedAt) >= minInterval else { return }
+        let minimum = HeadscaleSecrets.production ? max(minInterval, 24 * 60 * 60) : minInterval
+        guard now().timeIntervalSince(lastCheckedAt) >= minimum else { return }
         checkForUpdates(manual: false)
     }
 
@@ -131,10 +133,6 @@ final class AppUpdater {
         showAlerts: Bool = true,
         completion: (@MainActor (String?) -> Void)? = nil
     ) {
-        if HeadscaleSecrets.production {
-            completion?("独立版使用本地构建，无法安装官方版更新。")
-            return
-        }
         if manifestCheckInFlight {
             pendingManualAlert = pendingManualAlert || (manual && showAlerts)
             if let completion { checkWaiters.append(completion) }
@@ -306,21 +304,23 @@ final class AppUpdater {
         guard let selected = asset.preferredDownload(supportsArm64Xz: Self.supportsArm64XzOTA(osVersion: osVersion)) else {
             return nil
         }
-        return UpdateRelease(
+        let release = UpdateRelease(
             version: version,
             notes: manifest.localizedNotes(for: AppLanguage.shared.resolvedCode),
             urls: selected.urls,
             sha256: selected.sha256
         )
+        return !HeadscaleSecrets.production || HeadscaleUpdates.allows(release) ? release : nil
     }
 
     func install(release: UpdateRelease) {
-        guard !HeadscaleSecrets.production else { return }
+        guard !HeadscaleSecrets.production || HeadscaleUpdates.allows(release) else { return }
         let opID = cancelActiveOperation()
         lastAvailableRelease = release
         let target: InstalledAppBundle
         do {
             target = try requireInstalledApp()
+            if HeadscaleSecrets.production { try HeadscaleUpdates.requireDeveloperID(target.bundleURL) }
             guard SemVer.isNewer(release.version, than: target.version) else {
                 throw NSError(domain: "TailRemoteUpdater", code: 11, userInfo: [
                     NSLocalizedDescriptionKey: "Update version \(release.version) is not newer than installed version \(target.version)."
@@ -366,7 +366,8 @@ final class AppUpdater {
                     self.state = .verifying
                     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                         let stagedResult = Result {
-                            try Self.verifyAndStageUpdate(zipURL: zipURL, expectedHex: release.sha256, installedApp: target)
+                            try Self.verifyAndStageUpdate(zipURL: zipURL, expectedHex: release.sha256, installedApp: target,
+                                                          expectedVersion: HeadscaleSecrets.production ? release.version : nil)
                         }
                         try? FileManager.default.removeItem(at: zipURL)
                         DispatchQueue.main.async {
@@ -384,7 +385,7 @@ final class AppUpdater {
                             case .success(let staged):
                                 do {
                                     let liveTarget = try self.requireInstalledApp()
-                                    guard liveTarget.bundleURL == target.bundleURL else {
+                                    guard liveTarget == target else {
                                         throw NSError(domain: "TailRemoteUpdater", code: 12, userInfo: [
                                             NSLocalizedDescriptionKey: "Installed TailRemote.app location changed during update verification."
                                         ])

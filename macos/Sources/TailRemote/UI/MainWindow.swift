@@ -480,14 +480,14 @@ final class HubViewController: NSViewController {
             btn.addSubview(stack)
             stack.pinEdges(to: btn, horizontal: 6, vertical: 2)
             btn.hoverLabel = versionLabel
-            btn.toolTip = "关于 TailRemote · Headscale"
+            btn.toolTip = lang.mesh("关于 TailRemote · Headscale", "About TailRemote · Headscale")
             btn.customAccessibilityLabel = "TailRemote · Headscale  v" + state.appVersion
             btn.onClick = {
                 let about=NSAlert()
                 about.messageText="TailRemote · Headscale  v" + state.appVersion
-                about.informativeText="独立主机与设备列表\n基于 TailRemote 开源版构建。关闭窗口后继续在菜单栏运行。此版本仅接受本地更新。"
-                about.addButton(withTitle:"好")
-                about.addButton(withTitle:"查看源码和许可")
+                about.informativeText=lang.mesh("独立更新渠道 · ihao/tailremote · ahao\n仅接受同一团队签名的独立版。临时签名版本需要本地构建。", "Independent updates · ihao/tailremote · ahao\nOnly Headscale builds signed by the same developer team can install updates. Ad hoc builds require local builds.")
+                about.addButton(withTitle:"OK")
+                about.addButton(withTitle:lang.mesh("查看源码和许可", "Source and licenses"))
                 if about.runModal() == .alertSecondButtonReturn, let folder=Bundle.main.resourceURL {
                     NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("Source.tar.gz")])
                 }

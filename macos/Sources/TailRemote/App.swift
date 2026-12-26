@@ -194,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     catch { self.host.displayError = error.localizedDescription }
                     self.mainWindow?.model.refreshLocal()
                 }
-                // Official update archives belong to a different bundle identifier.
+                self.updater.startAutomaticChecks()
                 self.startTailnetObservers()
                 await self.connectTailnet()
             } catch {
@@ -406,7 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .installing:
             updateTitle = AppLanguage.t("update.installing")
         case .idle, .checking, .error:
-            updateTitle = nil
+            updateTitle = HeadscaleSecrets.production ? AppLanguage.t("menu.checkUpdates") : nil
         }
         if let updateTitle {
             menu.addItem(withTitle: updateTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
