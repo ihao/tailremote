@@ -8,7 +8,10 @@ struct HubState: Equatable {
 
     let languageCode: String
     let deviceName: String
-    let meshIP: String?
+    var meshIP: String? = nil
+    var meshName: String? = nil
+    var meshHosted: Bool = false
+    var meshTrusted: Bool = false
     let remoteURL: String?
     let networkError: String?
     let displayError: String?
@@ -96,6 +99,8 @@ final class HubViewModel {
     private var batchDepth = 0
     private var pendingChange = false
 
+    private var displayedGeneration: UInt64 = 0
+    private var meshProbe: Task<Void, Never>?
     var meshIP: String? {didSet {if meshIP != oldValue {notifyChange()}}}
     var deviceName = "" {
         didSet { if deviceName != oldValue { notifyChange() } }
@@ -238,6 +243,7 @@ final class HubViewModel {
         directCopyResetWork?.cancel()
         peerCopyResetWork?.cancel()
         aiCopyResetWork?.cancel()
+        meshProbe?.cancel()
         for work in wakeFeedbackWork.values {
             work.cancel()
         }
@@ -249,6 +255,9 @@ final class HubViewModel {
             languageCode: AppLanguage.shared.resolvedCode,
             deviceName: deviceName,
             meshIP: meshIP,
+            meshName: host.mesh?.network.name,
+            meshHosted: host.mesh?.hosted ?? false,
+            meshTrusted: host.mesh?.trusted ?? false,
             remoteURL: remoteURL,
             networkError: networkError,
             displayError: displayError,
@@ -300,6 +309,21 @@ final class HubViewModel {
 
     func refreshLocal(status: PlatformStatusCache.Snapshot? = nil) {
         performBatch {
+            if displayedGeneration != host.accountGeneration {
+                meshProbe?.cancel()
+                displayedGeneration = host.accountGeneration
+                let previousIP = meshIP
+                if selectedDirectAddress == previousIP { selectedDirectAddress = "" }
+                viewingEpoch &+= 1
+                peerViewingUpdates.removeAll()
+                peerWakeFeedback.removeAll()
+                wakingPeerIDs.removeAll()
+                copiedPeerID = nil
+                discoveryError = nil
+                peers = host.mesh?.peers.map(\.desktop) ?? []
+                onPeersUpdated(peers)
+                notifyChange()
+            }
             deviceName = host.mesh?.name ?? Host.current().localizedName ?? "Mac"
             meshIP = host.mesh?.ip
             remoteURL = host.access?.url.absoluteString
@@ -392,14 +416,18 @@ final class HubViewModel {
                     }
                 }
                 self.onPeersUpdated(self.peers)
-                Task { @MainActor in
+                let expectedGeneration = self.host.accountGeneration
+                self.meshProbe = Task { @MainActor in
                     await MeshDiscovery.probe(snapshot) { entry in
-                        guard self.host.mesh == snapshot, let i=self.peers.firstIndex(where:{$0.id==entry.id}) else {return}
+                        guard !Task.isCancelled, self.host.accountGeneration == expectedGeneration, self.host.mesh == snapshot, let i=self.peers.firstIndex(where:{$0.id==entry.id}) else {return}
                         self.peers[i] = self.reconcileViewing([entry.desktop], since: startEpoch)[0]
                         self.onPeersUpdated(self.peers)
                     }
+                    self.meshProbe = nil
                     finish()
-                    if self.host.mesh != snapshot {self.refreshPeers(skipSync:true)}
+                    if self.host.accountGeneration != expectedGeneration || self.host.mesh != snapshot {
+                        self.refreshPeers(skipSync:true)
+                    }
                 }
                 return
             }

@@ -23,15 +23,34 @@ struct HeadscaleNetwork: Equatable, Sendable {
         self.init(name: name, suffix: suffix)
     }
 
-    static var configured: Self? {
-        if let selected = UserDefaults.standard.dictionary(forKey: "TrustedTailnet") {
-            return Self(selected)
-        }
+    // Keep the private build profile and migrate the old single selection independently.
+    static var bundled: Self? {
         guard let url = Bundle.main.url(forResource: "HeadscaleNetwork", withExtension: "plist"),
             let bytes = try? Data(contentsOf: url),
             let config = try? PropertyListSerialization.propertyList(from: bytes, format: nil)
         else { return nil }
         return Self(config as? [String: Any])
+    }
+
+    static var legacy: Self? { Self(UserDefaults.standard.dictionary(forKey: "TrustedTailnet")) }
+
+    static func remember(scope: URL) {
+        let defaults = UserDefaults.standard
+        var keys = Set(defaults.stringArray(forKey: "TrustedMeshScopes") ?? [])
+        keys.insert(scope.lastPathComponent)
+        defaults.set(keys.sorted(), forKey: "TrustedMeshScopes")
+    }
+
+    static var savedScopes: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "TrustedMeshScopes") ?? [])
+    }
+
+    func isHosted(control: String?) -> Bool {
+        guard let control, suffix.hasSuffix(".ts.net") else { return false }
+        return [
+            "https://controlplane.tailscale.com", "https://login.tailscale.com",
+            "https://controlplane.tailscale.com/", "https://login.tailscale.com/",
+        ].contains(control)
     }
 
     func accepts(host: String) -> Bool {

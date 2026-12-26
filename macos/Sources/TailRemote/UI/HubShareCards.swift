@@ -360,7 +360,8 @@ final class TailscaleShareCard {
         if let ip=state.meshIP,state.remoteURL == nil {
             deviceNameLabel.stringValue=state.deviceName
             let enabled = state.directEnabled && state.directError == nil && state.directInterfaces.contains{$0.address == ip}
-            let info = enabled ? lang.mesh("VPN 配对", "VPN pairing") + "  ·  \(ip):\(state.directPort)" : lang.mesh("VPN 已连接", "VPN connected") + "  ·  \(ip)"
+            let current = state.meshHosted ? "Tailscale" : (state.meshName ?? "VPN")
+            let info = current + (enabled ? "  ·  \(ip):\(state.directPort)" : "  ·  \(ip)")
             subtitleLabel.setPlainText(info,color:.secondaryLabelColor)
             tailscaleActionButton.isHidden=false
             tailscaleActionButton.configure(title:enabled ? lang.mesh("显示配对码", "Pairing code") : lang.mesh("直连设置", "Sharing settings"),leadingSymbol:enabled ? "qrcode":"slider.horizontal.3")

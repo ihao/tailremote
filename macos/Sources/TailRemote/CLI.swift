@@ -38,6 +38,11 @@ enum TailRemoteCLI {
             print("direct",boolVal(direct,"listening"),"port",intVal(direct,"port"),"interfaces",dictsVal(direct,"addresses").count)
             print("screen",boolVal(state,"screenRecording"),"control",boolVal(state,"accessibility"),"login",boolVal(state,"launchAtLogin"),"sessions",intVal(state,"connections"))
             print("codecs",strsVal(state,"codecs"),"displays",dictsVal(state,"displays").count)
+            if let account = dictVal(state, "accountSummary") {
+                print("Active account", boolVal(account, "hosted") ? "hosted" : "custom",
+                      "trusted", boolVal(account, "trusted"), "peers", intVal(account, "peers"),
+                      "HTTPS", boolVal(account, "https"))
+            } else { print("Active account unavailable") }
             if let error = str(direct,"error") {print("direct error",error)}
             emitPeers(stream:stdout)
             code = 0
@@ -45,6 +50,9 @@ enum TailRemoteCLI {
             Task { @MainActor in
                 do {
                     let mesh = try await Task.detached { try MeshDiscovery.list() }.value
+                    let profileCount = await Task.detached { (try? TSAccess.accounts())?.count ?? 0 }.value
+                    print("Selectable accounts",profileCount)
+                    print("Account", mesh.hosted ? "hosted" : "custom", "active checks", mesh.trusted, "HTTPS", mesh.nativeHTTPS)
                     print("Visible peers:", mesh.peers.count, "online:", mesh.peers.filter(\.online).count)
                     await MeshDiscovery.probe(mesh, persist: false) { row in
                         print(row.os, row.service.code, row.networkPath ?? "unknown",

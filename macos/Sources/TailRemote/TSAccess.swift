@@ -326,6 +326,53 @@ struct TSAccess: Sendable {
         try run(executable(), ["status", "--json"])
     }
 
+    /// Never display or persist client preferences. A DNS suffix alone does not establish trust.
+    static func controlURL() -> String? {
+        guard let data = try? run(executable(), ["debug", "prefs"]),
+              let prefs = try? JSONObject.decode(data) else { return nil }
+        return prefs["ControlURL"] as? String
+    }
+
+    struct Account: Equatable, Sendable {
+        let id: String
+        let title: String
+        let tailnet: String
+        let selected: Bool
+
+        static func decode(_ data: Data) throws -> [Account] {
+            guard let raw = try JSONSerialization.jsonObject(with: data) as? [[String:Any]]
+            else { throw DiscoveryIssue.invalid }
+            let values = raw.compactMap { item -> Account? in
+                guard let id = item["id"] as? String, !id.isEmpty, id.utf8.count < 100,
+                      id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }),
+                      let network = item["tailnet"] as? String else { return nil }
+                let labels = ["nickname", "account", "tailnet"].compactMap { item[$0] as? String }
+                let title = labels.map(MeshDiscovery.label).first { !$0.isEmpty } ?? id
+                return Account(id: id, title: title, tailnet: MeshDiscovery.label(network),
+                               selected: item["selected"] as? Bool ?? false)
+            }
+            guard Set(values.map(\.id)).count == values.count else { throw DiscoveryIssue.invalid }
+            return values
+        }
+    }
+
+    static func accounts() throws -> [Account] {
+        try Account.decode(run(executable(), ["switch", "--list", "--json"]))
+    }
+
+    static func switchAccount(_ target: Account) throws {
+        // Never pass an arbitrary address, login name or command-line flag.
+        let known = try accounts()
+        guard known.contains(target), !target.selected else { throw DiscoveryIssue.other }
+        _ = try run(executable(), ["switch", target.id])
+        for _ in 0..<20 {
+            if let current = try? accounts().first(where: { $0.selected }), current.id == target.id,
+               let snapshot = try? MeshDiscovery.list(), snapshot.network.name == current.tailnet { return }
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        throw DiscoveryIssue.connection
+    }
+
     private static func status(_ cli: String) throws -> State {
         let state = try State(data: run(cli, ["status", "--json"]))
         if state.BackendState == "Starting" {
@@ -532,24 +579,41 @@ struct TSAccess: Sendable {
         return .needsConfigure
     }
 
+    static func connect(for mesh: Mesh) async throws -> TSAccess {
+        try await Task.detached(priority: .utility) {
+            try configure(cli: executable(), expected: mesh)
+        }.value
+    }
+
     private static func configure() throws -> TSAccess {
         try configure(cli: executable())
     }
 
-    static func configure(cli: String) throws -> TSAccess {
-        let validated = try validateStatus(data: run(cli, ["status", "--json"]), allowOfflineSelf: true)
+    static func configure(cli: String, expected: Mesh? = nil) throws -> TSAccess {
+        func currentStatus() throws -> Data {
+            let data = try run(cli, ["status", "--json"])
+            if let expected {
+                let latest = try MeshDiscovery.parse(data, trusted: expected.network)
+                guard expected.trusted, latest.scope == expected.scope, latest.nativeHTTPS, latest.ip == expected.ip
+                else { throw AccessError.reconnectingUnconfigured }
+            }
+            return data
+        }
+        let validated = try validateStatus(data: currentStatus(), allowOfflineSelf: true)
         let authority = "\(validated.host):\(remotePort)"
         let config = try JSONObject.decode(run(cli, ["serve", "status", "--json"]))
         if try evaluateServeConfig(config, authority: authority) == .needsConfigure {
             guard validated.online else {
                 throw AccessError.reconnectingUnconfigured
             }
+            if expected != nil { _ = try currentStatus() }
             _ = try run(
                 cli,
                 ["serve", "--bg", "--https=\(remotePort)", localURL.absoluteString],
                 preservesRemoteOriginOnFailure: false
             )
         }
+        if expected != nil { _ = try currentStatus() }
         return TSAccess(url: validated.url, addresses: validated.addresses, peers: validated.peers, online: validated.online)
     }
 

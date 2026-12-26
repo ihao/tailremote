@@ -34,10 +34,9 @@ enum HeadscaleChecks {
         let second = try read()
         precondition(second.nativeHTTPS && second.peers == first.peers)
         n["CurrentTailnet"] = ["Name": "example.org", "MagicDNSSuffix": "mesh.example.test"]
-        do {
-            _ = try read()
-            preconditionFailure()
-        } catch DiscoveryIssue.other {}
+        let unknown = try read()
+        precondition(!unknown.trusted && !unknown.nativeHTTPS && unknown.peers.count == first.peers.count)
+        precondition(unknown.peers.allSatisfy { !$0.eligible && $0.url == nil })
         precondition(MeshDiscovery.vpnAddress(["127.0.0.1", "100.64.99.256", "100.128.1.3", "100.64.1.0/path"]) == nil)
         precondition(MeshDiscovery.vpnAddress(["::1", "100.99.1.5"]) == "100.99.1.5")
         let code = DirectNetworkConfig.generateToken()
@@ -55,6 +54,7 @@ enum HeadscaleChecks {
             DirectNetworkConfig(dictionary: DirectNetworkConfig(enabled: true, token: code).dictionary)?.token == code)
         n["CurrentTailnet"] = ["Name": "control.example.test", "MagicDNSSuffix": "mesh.example.test"]
         try checkDetails(n, base: first)
+        try checkAccountSwitch(n)
         try checkUpdates()
         n["TUN"] = false
         do {
@@ -73,10 +73,10 @@ enum HeadscaleChecks {
             precondition(!trust.accepts(host: invalid))
         }
         let encoded = try JSONSerialization.data(withJSONObject: input)
-        do {
-            _ = try MeshDiscovery.parse(encoded, trusted: nil)
-            preconditionFailure()
-        } catch DiscoveryIssue.other {}
+        let visible = try MeshDiscovery.parse(encoded, trusted: nil)
+        precondition(!visible.trusted && !visible.nativeHTTPS && visible.peers.allSatisfy { !$0.eligible })
+        let approved = try MeshDiscovery.parse(encoded, trusted: nil, approved: [visible.scope.lastPathComponent])
+        precondition(approved.trusted && approved.nativeHTTPS)
         var state = input
         var nodes = state["Peer"] as! [String: [String: Any]]
         nodes["p1"]!["Active"] = true
@@ -179,5 +179,73 @@ enum HeadscaleChecks {
             let installed = InstalledAppBundle.resolve(executableURL: InstalledAppBundle.currentProcessExecutableURL())
             precondition(installed != nil && installed?.executableName == "TailRemoteHeadscale")
         }
+    }
+
+    private static func checkAccountSwitch(_ initial: [String: Any]) throws {
+        let saved = HeadscaleNetwork(name: "control.example.test", suffix: "mesh.example.test")
+        func snapshot(_ input: [String: Any]) throws -> Mesh {
+            try MeshDiscovery.parse(
+                JSONSerialization.data(withJSONObject: input), trusted: saved,
+                control: "https://controlplane.tailscale.com")
+        }
+        let original = try snapshot(initial)
+        var cloud = initial
+        cloud["CurrentTailnet"] =
+            [
+                "Name": "personal.example", "MagicDNSSuffix": "tailabc.ts.net",
+                "StableID": "test-cloud", "MagicDNSEnabled": true,
+            ] as [String: Any]
+        cloud["CertDomains"] = NSNull()
+        var me = initial["Self"] as! [String: Any]
+        me["DNSName"] = "self.tailabc.ts.net."
+        cloud["Self"] = me
+        let peer: [String: Any] = [
+            "ID": "5", "HostName": "cloud-mac", "DNSName": "cloud-mac.tailabc.ts.net.",
+            "UserID": 1, "TailscaleIPs": ["100.99.1.5"], "OS": "macOS", "Online": true,
+        ]
+        cloud["Peer"] = ["one": peer]
+        let second = try snapshot(cloud)
+        precondition(!second.nativeHTTPS && second.peers.count == 1 && second.peers[0].name == "cloud-mac")
+        precondition(
+            second.scope != original.scope && !second.peers[0].matchesTarget(original.peers.first { $0.id == "5" }!))
+        precondition(second.hosted && second.trusted && second.peers[0].eligible)
+        var certified = cloud
+        certified["CertDomains"] = ["self.tailabc.ts.net"]
+        let secure = try snapshot(certified)
+        precondition(secure.nativeHTTPS && secure.peers[0].network.accepts(host: "cloud-mac.tailabc.ts.net"))
+        let spoof = try MeshDiscovery.parse(
+            JSONSerialization.data(withJSONObject: certified), trusted: saved,
+            control: "https://controlplane.tailscale.com.evil.example")
+        precondition(!spoof.trusted && !spoof.nativeHTTPS && !spoof.peers[0].eligible)
+        var alternate = cloud
+        alternate["CurrentTailnet"] = [
+            "Name": "personal.example", "MagicDNSSuffix": "tailabc.ts.net", "StableID": "second",
+        ]
+        let separate = try snapshot(alternate)
+        precondition(separate.scope != second.scope)
+        let otherUser = try MeshDiscovery.parse(
+            JSONSerialization.data(withJSONObject: alternate), trusted: nil,
+            approved: [second.scope.lastPathComponent])
+        precondition(!otherUser.trusted && !otherUser.peers[0].eligible)
+        let profiles = try TSAccess.Account.decode(
+            JSONSerialization.data(withJSONObject: [
+                ["id": "ab01", "nickname": "Personal", "tailnet": "personal.example", "selected": true]
+                    as [String: Any],
+                ["id": "cd02", "account": "office", "tailnet": "control.example.test", "selected": false],
+                ["id": "--list", "nickname": "invalid", "tailnet": "invalid", "selected": false],
+            ]))
+        precondition(profiles.count == 2 && profiles[0].selected && profiles[1].title == "office")
+        cloud["Peer"] = NSNull()
+        let onlySelf = try snapshot(cloud)
+        precondition(onlySelf.peers.isEmpty && onlySelf.scope == second.scope)
+        precondition(onlySelf.payload(original.peers.map(\.desktop)).isEmpty)
+        for _ in 0..<10 {
+            let a = try snapshot(initial)
+            let b = try snapshot(certified)
+            precondition(!a.hosted && a.trusted && b.hosted && b.peers.count == 1)
+            precondition(b.payload(a.peers.map(\.desktop)).first?["name"] as? String == b.peers.first?.desktop.name)
+        }
+        let restored = try snapshot(initial)
+        precondition(restored == original)
     }
 }

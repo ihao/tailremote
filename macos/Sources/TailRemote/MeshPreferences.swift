@@ -6,8 +6,10 @@ struct MeshPreferences: Sendable, Equatable {
     var port: Int = Int(DirectNetworkConfig.defaultPort)
     var manualLAN: LANInterface?
 
-    static func url(network: HeadscaleNetwork, owner: String, device: String) -> URL {
-        let material = [network.name, network.suffix, owner, device].joined(separator: "\u{0}")
+    static func url(network: HeadscaleNetwork, owner: String, device: String, stableID: String? = nil) -> URL {
+        var parts = [network.name, network.suffix, owner, device]
+        if let stableID, !stableID.isEmpty { parts.append(stableID) }
+        let material = parts.joined(separator: "\u{0}")
         let digest = SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
         return SettingsStore.defaultURL.deletingLastPathComponent().appendingPathComponent("mesh-\(digest).json")
     }

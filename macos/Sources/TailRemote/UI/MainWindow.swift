@@ -38,7 +38,7 @@ final class HubViewController: NSViewController {
     private let devicesSpinner = NSProgressIndicator()
     private let meshSummary = HubTheme.makeLabel("",size:12,color:.secondaryLabelColor)
     private let refreshMesh = ModernButton(variant:.secondary,compact:true,title:AppLanguage.shared.mesh("刷新", "Refresh"))
-    private let networkSettings = ModernButton(variant:.secondary,compact:true,title:AppLanguage.shared.mesh("网络", "Network"))
+    private let networkSettings = ModernButton(variant:.secondary,compact:true,title:AppLanguage.shared.mesh("账号", "Accounts"))
     let emptyCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: false)
     private let emptyIconView = NSImageView()
     private let emptyTitleLabel = HubTheme.makeLabel("", size: 14, weight: .semibold, singleLine: true)
@@ -170,7 +170,7 @@ final class HubViewController: NSViewController {
 
         refreshMesh.onClick = { [weak self] in self?.model.refreshPeers() }
         refreshMesh.toolTip = AppLanguage.shared.mesh("刷新设备列表  ⌘R", "Refresh devices  ⌘R")
-        networkSettings.toolTip = AppLanguage.shared.mesh("选择受信任的网络", "Select trusted network")
+        networkSettings.toolTip = AppLanguage.shared.mesh("查看或切换 Tailscale 账号", "Review or switch Tailscale accounts")
         networkSettings.onClick = { [weak self] in
             MeshControls.selectNetwork { [weak self] in self?.model.reloadMesh() }
         }
@@ -325,8 +325,15 @@ final class HubViewController: NSViewController {
         // Devices section
         devicesTitleLabel.stringValue = lang.t("devices.title")
         refreshMesh.isEnabled = !state.discovering
+        let currentAccount = state.meshHosted ? "Tailscale" : (state.meshName ?? "")
+        networkSettings.configure(title: lang.mesh("账号", "Accounts"))
+        networkSettings.toolTip = state.meshName ?? lang.mesh("切换 Tailscale 账号", "Switch Tailscale account")
+        meshSummary.toolTip = state.meshName
         let onlineCount = 1 + state.peers.filter { $0.mesh?.online ?? $0.available }.count
         meshSummary.stringValue = state.meshIP == nil ? "" : lang.mesh("含本机共 \(state.peers.count+1) 台  ·  \(onlineCount) 台在线", "\(onlineCount) / \(state.peers.count+1) online")
+        if state.meshIP != nil, !state.meshTrusted {
+            meshSummary.stringValue = lang.mesh("只读 · 点击账号授权", "View only · See Accounts")
+        }
         let showSpinner = state.discovering && state.peers.isEmpty
         devicesSpinner.isHidden = !showSpinner
         if showSpinner { devicesSpinner.startAnimation(nil) } else { devicesSpinner.stopAnimation(nil) }
@@ -341,7 +348,7 @@ final class HubViewController: NSViewController {
             emptyIconView.image = HubTheme.symbolImage("wifi.exclamationmark", size: 22, weight: .regular)
             emptyTitleLabel.stringValue = lang.t("devices.errorTitle")
             if meshError {
-                emptySubtitleLabel.stringValue = lang.mesh("点击「网络」核对并信任当前 Tailscale 网络。", "Choose Network to review and trust this Tailscale network.")
+                emptySubtitleLabel.stringValue = lang.mesh("点击「账号」核对当前 Tailscale 网络。", "Choose Accounts to review this Tailscale network.")
             } else if error == TSAccess.AccessError.notInstalled.errorDescription {
                 emptySubtitleLabel.stringValue = lang.t("tailscale.notInstalled")
             } else {
@@ -358,6 +365,10 @@ final class HubViewController: NSViewController {
             emptyIconView.image = HubTheme.symbolImage("laptopcomputer.and.iphone", size: 22, weight: .regular)
             emptyTitleLabel.stringValue = state.discovering ? lang.t("devices.looking") : lang.t("devices.emptyTitle")
             emptySubtitleLabel.stringValue = lang.t("devices.emptySub")
+            if state.meshIP != nil {
+                emptyTitleLabel.stringValue = lang.mesh("当前账号仅本机可见", "Only this Mac is visible")
+                emptySubtitleLabel.stringValue = currentAccount + lang.mesh(" 暂未返回其他设备。请核对账号、设备所在网络及访问权限。", " reports no other devices. Check the account, network and access rules.")
+            }
             emptyAICopyButton.isHidden = true
         } else {
             emptyCard.isHidden = true

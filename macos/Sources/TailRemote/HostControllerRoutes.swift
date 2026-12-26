@@ -73,6 +73,12 @@ extension HostController {
             "direct": directStatusPayload(includeToken: req.local),
             "lan": localLANs.map(\.dictionary)
         ]
+        if req.local, let mesh {
+            status["accountSummary"] = [
+                "hosted": mesh.hosted, "trusted": mesh.trusted, "peers": mesh.peers.count,
+                "https": mesh.nativeHTTPS
+            ] as [String: Any]
+        }
         if !req.direct {
             let wakeable = wakeablePeersPayload(localLANs: localLANs)
             if !wakeable.isEmpty { status["wakeablePeers"] = wakeable }

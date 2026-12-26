@@ -24,6 +24,7 @@ struct MeshEntry: Identifiable, Equatable, Sendable {
     let ip: String
     let dns: String
     let sameOwner: Bool
+    let network: HeadscaleNetwork
     let scope: URL
     let node: TSAccess.Node?
     let eligible: Bool
@@ -65,6 +66,9 @@ struct Mesh: Sendable, Equatable {
     var ip: String
     var name: String
     var nativeHTTPS: Bool
+    let network: HeadscaleNetwork
+    let hosted: Bool
+    let trusted: Bool
     var peers: [MeshEntry]
     let scope: URL
 
@@ -158,23 +162,41 @@ enum MeshDiscovery {
                 .prefix(96))
     }
     static func list() throws -> Mesh {
-        var mesh = try parse(TSAccess.meshData())
-        mesh.loadPreferences()
+        let data = try TSAccess.meshData()
+        let network = try JSONObject.decode(data)["CurrentTailnet"] as? [String: Any]
+        let control =
+            (network?["MagicDNSSuffix"] as? String)?.lowercased().hasSuffix(".ts.net") == true
+            ? TSAccess.controlURL() : nil
+        var mesh = try parse(
+            data, trusted: HeadscaleNetwork.bundled, legacy: HeadscaleNetwork.legacy,
+            approved: HeadscaleNetwork.savedScopes, control: control)
+        if mesh.trusted { mesh.loadPreferences() }
         return mesh
     }
-    static func parse(_ data: Data, trusted: HeadscaleNetwork? = .configured) throws -> Mesh {
+    static func parse(
+        _ data: Data, trusted: HeadscaleNetwork?, legacy: HeadscaleNetwork? = nil,
+        approved: Set<String> = [], control: String? = nil
+    ) throws -> Mesh {
         let json = try JSONObject.decode(data)
         guard JSONObject.bool(json, "TUN") != false, json["BackendState"] as? String == "Running",
             let own = json["Self"] as? [String: Any], JSONObject.bool(own, "Online") == true,
             let ip = vpnAddress(own["TailscaleIPs"] as? [String] ?? []),
             let me = own["ID"] as? String, let uid = own["UserID"] as? NSNumber
         else { throw DiscoveryIssue.connection }
-        guard let trusted, HeadscaleNetwork(json["CurrentTailnet"] as? [String: Any]) == trusted else {
-            throw DiscoveryIssue.other
-        }
-        // Host HTTPS readiness is independent from membership in the peer list.
-        let native = (try? TSAccess.validateStatus(data: data)) != nil
-        let scope = MeshPreferences.url(network: trusted, owner: uid.stringValue, device: me)
+        guard !me.isEmpty, let tailnet = json["CurrentTailnet"] as? [String: Any],
+            let network = HeadscaleNetwork(tailnet)
+        else { throw DiscoveryIssue.invalid }
+        let scope = MeshPreferences.url(
+            network: network, owner: uid.stringValue, device: me,
+            stableID: tailnet["StableID"] as? String)
+        let hosted = network.isHosted(control: control)
+        // Every connected account may show its own inventory. Active traffic is narrower.
+        let allowed = hosted || network == trusted || network == legacy || approved.contains(scope.lastPathComponent)
+        let native =
+            allowed
+            && (try? TSAccess.validateStatus(data: data)).map {
+                network.accepts(host: $0.host.lowercased())
+            } == true
         let all = json["Peer"] as? [String: Any] ?? [:]
         var peers = [MeshEntry]()
         for (_, v) in all {
@@ -197,11 +219,12 @@ enum MeshDiscovery {
             let same =
                 uid == (dict["UserID"] as? NSNumber) && uid.uint64Value != 0
                 && (dict["Tags"] as? [String] ?? []).isEmpty
-            let testable = same && ip4 != nil && ["macos", "windows", "linux"].contains(os.lowercased()) && ip4 != ip
+            let testable =
+                allowed && same && ip4 != nil && ["macos", "windows", "linux"].contains(os.lowercased()) && ip4 != ip
             peers.append(
                 MeshEntry(
                     id: id, name: name, os: os.lowercased() == "windows" ? "Windows" : os,
-                    online: online, ip: displayIP, dns: dns, sameOwner: same,
+                    online: online, ip: displayIP, dns: dns, sameOwner: same, network: network,
                     scope: scope, node: parsed, eligible: testable,
                     service: !online ? .offline : (testable ? .checking : .visible)))
         }
@@ -212,7 +235,9 @@ enum MeshDiscovery {
             return a.name.localizedStandardCompare(b.name) == .orderedAscending
         }
         let selfName = label(own["HostName"] as? String ?? "这台 Mac")
-        return Mesh(ip: ip, name: selfName, nativeHTTPS: native, peers: peers, scope: scope)
+        return Mesh(
+            ip: ip, name: selfName, nativeHTTPS: native, network: network, hosted: hosted, trusted: allowed,
+            peers: peers, scope: scope)
     }
     static func directSystem(_ url: URL) -> Bool {
         guard let setup = CFNetworkCopySystemProxySettings()?.takeRetainedValue(),
@@ -251,7 +276,7 @@ enum MeshDiscovery {
         }
 
         if native, let node = peer.node, let base = node.url, base.host == peer.dns,
-            HeadscaleNetwork.configured?.accepts(host: peer.dns) == true, directSystem(base)
+            peer.network.accepts(host: peer.dns), directSystem(base)
         {
             let start = DispatchTime.now().uptimeNanoseconds
             if let (data, response) = try? await session.data(from: base.appendingPathComponent("api/device")),
@@ -264,7 +289,7 @@ enum MeshDiscovery {
             }
         }
 
-        guard let url = peer.directURL, directSystem(url) else {
+        guard !Task.isCancelled, let url = peer.directURL, directSystem(url) else {
             result.service = .proxy
             return result
         }
@@ -340,6 +365,10 @@ extension MeshDiscovery {
                 if let item = items.next() { group.addTask { await checked(item) } }
             }
             for await entry in group {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
                 if entry.service == .https && !entry.lan.isEmpty && entry.preferences.manualLAN == nil {
                     cache.append(entry.desktop)
                 }
@@ -347,6 +376,6 @@ extension MeshDiscovery {
                 if let item = items.next() { group.addTask { await checked(item) } }
             }
         }
-        if persist && !cache.isEmpty { WakeOnLAN.cacheOnlinePeers(cache, to: mesh.scope) }
+        if persist && !Task.isCancelled && !cache.isEmpty { WakeOnLAN.cacheOnlinePeers(cache, to: mesh.scope) }
     }
 }

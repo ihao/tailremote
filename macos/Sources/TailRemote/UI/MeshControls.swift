@@ -64,35 +64,80 @@ enum MeshControls {
         alert.runModal()
     }
 
+    private static var choosingAccount = false
     static func selectNetwork(then reload: @escaping @MainActor () -> Void) {
-        Task {
+        guard !choosingAccount else { return }
+        choosingAccount = true
+        Task { @MainActor in
+            defer { choosingAccount = false }
             let t = AppLanguage.shared
-            let title = t.mesh("信任当前网络", "Trust current network")
-            let selection = await Task.detached { () -> HeadscaleNetwork? in
-                guard let data = try? TSAccess.meshData(), let dict = try? JSONObject.decode(data),
-                    let network = HeadscaleNetwork(dict["CurrentTailnet"] as? [String: Any]),
-                    (try? MeshDiscovery.parse(data, trusted: network)) != nil
-                else { return nil }
-                return network
-            }.value
-            guard let selection else {
-                message(
-                    title, t.mesh("请先连接 Tailscale 并检查网络名称和 DNS 后缀。", "Check Tailscale, network name and DNS suffix."))
+            let title = t.mesh("Tailscale 账号", "Tailscale accounts")
+            let profiles = await Task.detached { (try? TSAccess.accounts()) ?? [] }.value
+            let current = await Task.detached { try? MeshDiscovery.list() }.value
+            guard current != nil || !profiles.isEmpty else {
+                message(title, t.mesh("请先在 Tailscale 登录账号。", "Sign in to Tailscale first."))
                 return
+            }
+            let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 322, height: 28), pullsDown: false)
+            for account in profiles {
+                let suffix = account.selected ? t.mesh("（当前）", " (current)") : ""
+                let detail = account.title == account.tailnet ? "" : " · " + account.tailnet
+                let title = account.title + detail + suffix
+                // NSPopUpButton removes duplicates. Keep an explicit ID even for identical labels.
+                var label = title
+                var serial = 1
+                while picker.item(withTitle: label) != nil {
+                    serial += 1
+                    label = title + " (\(serial))"
+                }
+                picker.addItem(withTitle: label)
+                picker.lastItem?.representedObject = account.id
+                if account.selected { picker.select(picker.lastItem) }
             }
             let prompt = NSAlert()
             prompt.messageText = title
-            prompt.informativeText =
-                "\(selection.name)\n\(selection.suffix)\n\n"
-                + t.mesh(
-                    "将替换此前信任的网络。只在此网络内检查同账号且未打标签的桌面远控服务。配对仍然必需。",
-                    "Replace the trusted network. Only untagged desktops belonging to your account will be checked. Pairing still applies."
-                )
-            prompt.addButton(withTitle: t.mesh("信任", "Trust"))
+            if !profiles.isEmpty { prompt.accessoryView = picker }
+            var note = t.mesh(
+                "自动跟随 Tailscale 当前账号。切换时 VPN 连接可能短暂中断。",
+                "Follows Tailscale automatically. Switching can briefly interrupt VPN connections.")
+            if let current {
+                note = current.network.name + "  ·  " + current.network.suffix + "\n\n" + note
+                if !current.trusted {
+                    note += t.mesh(
+                        "\n当前账号可查看设备。信任后才会检查同账号桌面服务，并在证书可用时启用 HTTPS。",
+                        "\nView only. Trust this account to check your desktops and enable HTTPS when available.")
+                }
+            }
+            prompt.informativeText = note
+            let switchable = profiles.contains(where: { !$0.selected })
+            prompt.addButton(withTitle: switchable ? t.mesh("切换账号", "Switch account") : "OK")
             prompt.addButton(withTitle: t.mesh("取消", "Cancel"))
-            guard prompt.runModal() == .alertFirstButtonReturn else { return }
-            UserDefaults.standard.set(
-                ["Name": selection.name, "MagicDNSSuffix": selection.suffix], forKey: "TrustedTailnet")
+            if current?.trusted == false {
+                prompt.addButton(withTitle: t.mesh("信任当前账号", "Trust current account"))
+            }
+            let choice = prompt.runModal()
+            if choice == .alertThirdButtonReturn, let current, !current.trusted {
+                // Bind trust to the snapshot actually shown, never a newly selected profile.
+                let live = await Task.detached { try? MeshDiscovery.list() }.value
+                if current.scope == live?.scope { HeadscaleNetwork.remember(scope: current.scope) }
+                reload()
+                return
+            }
+            guard choice == .alertFirstButtonReturn, switchable,
+                let id = picker.selectedItem?.representedObject as? String,
+                let target = profiles.first(where: { $0.id == id })
+            else { return }
+            guard !target.selected else {
+                reload()
+                return
+            }
+            do { try await Task.detached { try TSAccess.switchAccount(target) }.value } catch {
+                message(
+                    title,
+                    t.mesh(
+                        "暂未确认切换完成，请在 Tailscale 中查看登录状态。",
+                        "Switch not confirmed. Check the selected account in Tailscale."))
+            }
             reload()
         }
     }

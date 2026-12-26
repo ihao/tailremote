@@ -217,8 +217,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pathMonitor: NWPathMonitor?
     private let pathMonitorQueue = DispatchQueue(label: "local.naban.TailRemoteHeadscale.path-monitor", qos: .utility)
     private var lastNetworkPathStatus: NWPath.Status?
+    private var profilePoll: Timer?
+    private var pathRefresh: Task<Void, Never>?
 
     private func startTailnetObservers() {
+        // Switching accounts need not change the physical path. Keep the menu and
+        // local device API current even when the window's timer is suspended.
+        if profilePoll == nil {
+            profilePoll = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.mainWindow?.window?.isVisible != true else { return }
+                    await self.syncTailnetStatus()
+                }
+            }
+        }
         if wakeObserver == nil {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification,
@@ -239,7 +251,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let hadInitialSnapshot = self.lastNetworkPathStatus != nil
                     self.lastNetworkPathStatus = status
                     if hadInitialSnapshot && status == .satisfied {
-                        self.tailnetRecovery.handleNetworkSatisfied(isConnected: self.isTailnetOnline)
+                        if self.isTailnetOnline {
+                            self.pathRefresh?.cancel()
+                            self.pathRefresh = Task { @MainActor [weak self] in
+                                try? await Task.sleep(for: .milliseconds(600))
+                                guard let self, !Task.isCancelled else { return }
+                                await self.syncTailnetStatus()
+                                self.hubModel?.refreshPeers(skipSync: true, background: true)
+                            }
+                        } else {
+                            self.tailnetRecovery.handleNetworkSatisfied(isConnected: false)
+                        }
                     }
                 }
             }
@@ -260,6 +282,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
         tailnetRecovery.stop()
         menuDiscoveryGen &+= 1
+        profilePoll?.invalidate()
+        pathRefresh?.cancel()
         pathMonitor?.cancel()
         pathMonitor = nil
         if let wakeObserver {
@@ -284,7 +308,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isTailnetOnline: Bool { host.mesh != nil || host.access?.online == true }
 
     private func executeTailnetSync(logErrors: Bool) async -> Bool {
-        let wasConnected = host.access?.online == true
+        let previousScope = host.mesh?.scope
+        var wasConnected = host.access?.online == true
         // Membership and Serve availability are independent. Never set a proxy URL for an uncertified host.
         let result = await Task.detached(priority:.utility) { Result { try MeshDiscovery.list() } }.value
         guard !Task.isCancelled else {return isTailnetOnline}
@@ -292,12 +317,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .failure(let error):
             host.mesh = nil
             host.access = nil
+            peers = []
+            openingPeerIDs = []
             await server.setRemoteURL(nil)
             host.networkError = (error as? DiscoveryIssue)?.rawValue ?? DiscoveryIssue.connection.rawValue
             mainWindow?.model.refreshLocal()
             return false
         case .success(let snapshot):
             host.mesh = snapshot
+            if previousScope != snapshot.scope {
+                wasConnected = false
+                peers = snapshot.peers.map(\.desktop)
+                openingPeerIDs = []
+                host.networkError = nil
+                await server.setRemoteURL(nil)
+                mainWindow?.model.refreshLocal()
+            }
             if !snapshot.nativeHTTPS {
                 host.access = nil
                 host.networkError = nil
@@ -307,7 +342,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         do {
-            let access = try await TSAccess.connectWithGrace(wasConnected: wasConnected)
+            guard let active = host.mesh else { return false }
+            let access = try await TSAccess.connectWithGrace(wasConnected: wasConnected,
+                connect: { try await TSAccess.connect(for: active) })
             guard !Task.isCancelled else { return isTailnetOnline }
             await server.setRemoteURL(access.url)
             host.access = access
@@ -446,7 +483,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if let menu = self.openMenu {self.updatePeerItemsInPlace(in:menu)}
                 guard let snapshot else {return}
                 await MeshDiscovery.probe(snapshot) { [weak self] entry in
-                    guard let self, self.menuDiscoveryGen == gen, let menu=self.openMenu,
+                    guard let self, self.menuDiscoveryGen == gen, self.host.mesh == snapshot, let menu=self.openMenu,
                           let i=self.peers.firstIndex(where:{$0.id==entry.id}) else {return}
                     self.peers[i] = entry.desktop
                     self.host.meshRows = self.peers

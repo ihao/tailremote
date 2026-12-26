@@ -24,9 +24,14 @@ final class HostController {
         return await self.dropProbe.pasteAt(normX: normX, normY: normY, displayID: displayID)
     }
     var deviceName: String { Host.current().localizedName ?? "Mac" }
+    private(set) var accountGeneration: UInt64 = 0
     var mesh: Mesh? {
         didSet {
-            if oldValue?.scope != mesh?.scope { meshRows = [] }
+            if oldValue?.scope != mesh?.scope || oldValue?.trusted != mesh?.trusted {
+                accountGeneration &+= 1
+                meshRows = []
+                access = nil
+            }
         }
     }
     var meshRows: [DesktopPeer] = []
@@ -244,11 +249,12 @@ final class HostController {
                 guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
                 if req.local, let mesh {
                     if req.query["refresh"] == "1" {
+                        let expectedGeneration = accountGeneration
                         var updated = mesh.peers.map(\.desktop)
                         await MeshDiscovery.probe(mesh) { entry in
                             if let i = updated.firstIndex(where: { $0.id == entry.id }) { updated[i] = entry.desktop }
                         }
-                        guard self.mesh == mesh else { throw PlatformError("Network changed.", status: 409) }
+                        guard accountGeneration == expectedGeneration, self.mesh == mesh else { throw PlatformError("Network changed.", status: 409) }
                         meshRows = updated
                     }
                     response = mesh.payload(meshRows)
