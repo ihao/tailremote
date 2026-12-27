@@ -101,6 +101,8 @@ final class HubViewModel {
 
     private var displayedGeneration: UInt64 = 0
     private var meshProbe: Task<Void, Never>?
+    typealias ProbeMesh = @MainActor (Mesh, @MainActor (MeshEntry) -> Void) async -> Void
+    private let probeMesh: ProbeMesh
     var meshIP: String? {didSet {if meshIP != oldValue {notifyChange()}}}
     var deviceName = "" {
         didSet { if deviceName != oldValue { notifyChange() } }
@@ -224,12 +226,14 @@ final class HubViewModel {
         host: HostController,
         updater: AppUpdater? = nil,
         initialStatus: PlatformStatusCache.Snapshot? = nil,
+        probeMesh: @escaping ProbeMesh = { mesh, apply in await MeshDiscovery.probe(mesh, apply: apply) },
         onSyncTailnet: @escaping (@escaping @MainActor () -> Void) -> Void,
         onOpenPeer: @escaping (DesktopPeer) -> Void,
         onPeersUpdated: @escaping ([DesktopPeer]) -> Void,
         readRecent: @escaping () -> [String: String]
     ) {
         self.host = host
+        self.probeMesh = probeMesh
         self.updater = updater ?? .shared
         self.onSyncTailnet = onSyncTailnet
         self.onOpenPeer = onOpenPeer
@@ -381,9 +385,10 @@ final class HubViewModel {
             return
         }
         refreshInFlight = true
-        let silentRetry = background && discoveryError != nil && peers.isEmpty
         let startEpoch = viewingEpoch
-        if !silentRetry {
+        // Polling should never replace settled content (including an empty list)
+        // with a loading state. The in-flight guard still coalesces manual refreshes.
+        if !background && peers.isEmpty {
             performBatch {
                 discovering = true
                 discoveryError = nil
@@ -404,23 +409,20 @@ final class HubViewModel {
                 return
             }
             if let snapshot = self.host.mesh {
-                let previous = Dictionary(uniqueKeysWithValues:self.peers.map{($0.id,$0)})
+                let rows = snapshot.rowsWhileProbing(previous: self.peers)
+                let changed = rows != self.peers
                 self.performBatch {
                     self.discoveryError = nil
-                    self.peers = snapshot.peers.map { entry in
-                        if background, let existing=previous[entry.id],var old=existing.mesh {
-                            old.service = .checking
-                            if old == entry {return existing}
-                        }
-                        return entry.desktop
-                    }
+                    if changed { self.peers = rows }
                 }
-                self.onPeersUpdated(self.peers)
+                if changed { self.onPeersUpdated(rows) }
                 let expectedGeneration = self.host.accountGeneration
                 self.meshProbe = Task { @MainActor in
-                    await MeshDiscovery.probe(snapshot) { entry in
+                    await self.probeMesh(snapshot) { entry in
                         guard !Task.isCancelled, self.host.accountGeneration == expectedGeneration, self.host.mesh == snapshot, let i=self.peers.firstIndex(where:{$0.id==entry.id}) else {return}
-                        self.peers[i] = self.reconcileViewing([entry.desktop], since: startEpoch)[0]
+                        let updated = self.reconcileViewing([entry.desktop], since: startEpoch)[0]
+                        guard self.peers[i] != updated else { return }
+                        self.peers[i] = updated
                         self.onPeersUpdated(self.peers)
                     }
                     self.meshProbe = nil

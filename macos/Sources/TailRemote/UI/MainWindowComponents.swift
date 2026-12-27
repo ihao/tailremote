@@ -418,6 +418,17 @@ struct PermissionsBanner {
 
 @MainActor
 final class PeerRow {
+    private struct Presentation: Equatable {
+        let incoming: Bool
+        let connecting: Bool
+        let waking: Bool
+        let feedback: HubViewModel.WakeFeedback?
+        let copied: Bool
+        let language: String
+        let lastSeen: String?
+    }
+
+    private var presentation: Presentation?
     let view = NSView()
     private var currentPeer: DesktopPeer
     private let onConnect: (DesktopPeer) -> Void
@@ -560,6 +571,12 @@ final class PeerRow {
         copiedURL: Bool = false,
         lang: AppLanguage
     ) {
+        let next = Presentation(
+            incoming: incoming, connecting: isConnecting, waking: isWaking, feedback: wakeFeedback,
+            copied: copiedURL, language: lang.resolvedCode,
+            lastSeen: peer.available ? nil : peer.lastSeen.map { lang.relativeTime(from: $0) })
+        guard currentPeer != peer || presentation != next else { return }
+        presentation = next
         currentPeer = peer
 
         let isViewing = peer.available && peer.viewing && !incoming
@@ -573,7 +590,7 @@ final class PeerRow {
         if incoming {
             baseSubtitle = lang.t("devices.controlling")
         } else if !peer.available {
-            baseSubtitle = Self.joinDot(lang.t("devices.offline"), peer.lastSeen.map { lang.relativeTime(from: $0) })
+            baseSubtitle = Self.joinDot(lang.t("devices.offline"), next.lastSeen)
         } else if isViewing {
             baseSubtitle = Self.joinDot(lang.t("devices.connected"), peer.latencyMs.map { "\($0) ms" })
         } else if let ms = peer.latencyMs {
@@ -597,7 +614,7 @@ final class PeerRow {
         peerOptions.isHidden = peer.mesh?.eligible != true
         peerOptions.toolTip = lang.mesh("配对端口与离线唤醒", "Pairing port and wake settings")
         peerOptions.customAccessibilityLabel = peerOptions.toolTip ?? ""
-        meshRoute.isHidden = true
+        var showMeshRoute = false
         var activeSubtitle: NSView = statusSubtitleStack
         var statusToolTip: String?
         if copiedURL {
@@ -618,7 +635,7 @@ final class PeerRow {
             statusLabel.lineBreakMode = .byTruncatingMiddle
             statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             meshRoute.stringValue = path
-            meshRoute.isHidden = path.isEmpty
+            showMeshRoute = !path.isEmpty
             meshRoute.lineBreakMode = .byTruncatingTail
             meshRoute.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             meshRoute.toolTip = path
@@ -638,6 +655,7 @@ final class PeerRow {
             directLabel.stringValue = directText
             activeSubtitle = directSubtitleStack
         }
+        meshRoute.isHidden = !showMeshRoute
         statusLabel.toolTip = statusToolTip
         statusSubtitleStack.isHidden = activeSubtitle !== statusSubtitleStack
         relaySubtitleButton.isHidden = activeSubtitle !== relaySubtitleButton
@@ -658,7 +676,7 @@ final class PeerRow {
         }
 
         let showWake = !peer.available && peer.canWake
-        connectButton.isHidden = !peer.available
+        connectButton.isHidden = !peer.available && (peer.mesh == nil || showWake)
         wakeButton.isHidden = !showWake
         if peer.available {
             connectButton.variant = isViewing ? .secondary : .primary
@@ -668,7 +686,6 @@ final class PeerRow {
             connectButton.isLoading = isConnecting
             connectButton.isEnabled = !isConnecting
         } else if let entry=peer.mesh, !showWake {
-            connectButton.isHidden=false
             connectButton.isLoading=false
             connectButton.variant = .secondary
             connectButton.configure(title:lang.mesh("详情", "Details"))

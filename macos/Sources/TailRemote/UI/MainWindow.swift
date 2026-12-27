@@ -217,8 +217,16 @@ final class HubViewController: NSViewController {
             cb.setContentCompressionResistancePriority(.init(480), for: .horizontal)
         }
 
+        let settingsButton = makeFooterIconButton(
+            symbol: "gearshape", size: 15, tint: .secondaryLabelColor,
+            tooltip: AppLanguage.shared.mesh("设置 · 设备刷新间隔  ⌘,", "Settings · Device refresh interval  ⌘,"),
+            a11y: PeerRefreshSettings.menuTitle
+        ) {
+            NSApp.sendAction(#selector(AppDelegate.showSettings), to: NSApp.delegate, from: nil)
+        }
         let footerStack = HubTheme.makeStack([
             footerUpdateBox,
+            settingsButton,
             displayErrorLabel,
             HubTheme.makeSpacer(),
             remoteUnlockCheckbox,

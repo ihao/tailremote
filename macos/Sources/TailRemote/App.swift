@@ -70,6 +70,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quitItem.target = target ?? NSApplication.shared
         let refresh = NSMenuItem(title:AppLanguage.shared.mesh("刷新设备", "Refresh devices"),action:#selector(refreshMesh),keyEquivalent:"r")
         refresh.target = target
+        let settings = NSMenuItem(title: PeerRefreshSettings.menuTitle, action: #selector(showSettings), keyEquivalent: ",")
+        settings.target = target
+        appMenu.addItem(settings)
+        appMenu.addItem(.separator())
         appMenu.addItem(refresh)
         appMenu.addItem(quitItem)
         appMenuItem.submenu = appMenu
@@ -81,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Self.installMainMenu(on: NSApp)
+        Self.installMainMenu(on: NSApp, target: self)
         #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
         let uiTestMode = UITestHarness.isEnabled(CommandLine.arguments)
         let serverPort: UInt16 = uiTestMode ? 0 : TSAccess.localPort
@@ -217,18 +221,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pathMonitor: NWPathMonitor?
     private let pathMonitorQueue = DispatchQueue(label: "local.naban.TailRemoteHeadscale.path-monitor", qos: .utility)
     private var lastNetworkPathStatus: NWPath.Status?
-    private var profilePoll: Timer?
+    private let peerRefresh = PeerRefreshSchedule()
     private var pathRefresh: Task<Void, Never>?
 
     private func startTailnetObservers() {
-        // Switching accounts need not change the physical path. Keep the menu and
-        // local device API current even when the window's timer is suspended.
-        if profilePoll == nil {
-            profilePoll = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, self.mainWindow?.window?.isVisible != true else { return }
-                    await self.syncTailnetStatus()
-                }
+        // Keep account changes visible to the menu and local API even when the hub is closed.
+        peerRefresh.start { [weak self] in
+            guard let self else { return }
+            if let hub = self.mainWindow, hub.window?.isVisible == true {
+                hub.model.refreshPeers(background: true)
+            } else {
+                Task { @MainActor [weak self] in await self?.syncTailnetStatus() }
             }
         }
         if wakeObserver == nil {
@@ -282,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
         tailnetRecovery.stop()
         menuDiscoveryGen &+= 1
-        profilePoll?.invalidate()
+        peerRefresh.stop()
         pathRefresh?.cancel()
         pathMonitor?.cancel()
         pathMonitor = nil
@@ -428,7 +431,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: "").target = self
+        menu.addItem(withTitle: PeerRefreshSettings.menuTitle, action: #selector(showSettings), keyEquivalent: ",").target = self
         if host.networkError != nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
@@ -755,6 +759,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    @objc func showSettings() { PeerRefreshSettings(schedule: peerRefresh).show() }
     @objc func refreshMesh() { mainWindow?.model.refreshPeers() }
     @objc func openMainWindow() {
         showMainWindow(refreshPeers: true)

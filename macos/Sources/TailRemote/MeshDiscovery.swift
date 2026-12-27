@@ -72,6 +72,22 @@ struct Mesh: Sendable, Equatable {
     var peers: [MeshEntry]
     let scope: URL
 
+    /// Keep the last result only until the same endpoint is probed again. Latency,
+    /// routing and viewer data are probe results, not part of the endpoint identity.
+    func rowsWhileProbing(previous: [DesktopPeer]) -> [DesktopPeer] {
+        let cached = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+        return peers.map { entry in
+            guard trusted, entry.online, entry.service == .checking,
+                  let row = cached[entry.id], let last = row.mesh, last.online,
+                  entry.matchesTarget(last), entry.network == last.network,
+                  entry.sameOwner, last.sameOwner, entry.os == last.os,
+                  entry.preferences == last.preferences,
+                  last.service != .https || (nativeHTTPS && entry.node?.url == row.url)
+            else { return entry.desktop }
+            return row
+        }
+    }
+
     func validRelays(_ candidates: [DesktopPeer]) -> [DesktopPeer] {
         guard nativeHTTPS else { return [] }
         return candidates.filter { row in
@@ -232,7 +248,8 @@ enum MeshDiscovery {
         peers.sort { a, b in
             if a.online != b.online { return a.online }
             if a.os != b.os { return a.os.localizedCaseInsensitiveCompare(b.os) == .orderedAscending }
-            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            let order = a.name.localizedStandardCompare(b.name)
+            return order == .orderedSame ? a.id < b.id : order == .orderedAscending
         }
         let selfName = label(own["HostName"] as? String ?? "这台 Mac")
         return Mesh(
