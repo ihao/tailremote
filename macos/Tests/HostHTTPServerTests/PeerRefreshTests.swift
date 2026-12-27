@@ -70,6 +70,49 @@ final class PeerRefreshTests: XCTestCase {
         XCTAssertEqual(active.rowsWhileProbing(previous: [last.desktop]), active.peers.map(\.desktop))
     }
 
+    func testCachedDeviceIDStaysWithinAccount() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let scope = dir.appendingPathComponent("first.json")
+        var offline = fixture(scope: scope, online: false)
+        let entry = offline.peers[0]
+        let deviceId = UUID().uuidString.lowercased()
+        let lan = MeshPreferences.manualInterface(mac: "02:11:22:33:44:55", address: "192.168.1.20/24")!
+        let peer = DesktopPeer(id: entry.id, deviceId: deviceId, name: entry.name, available: true,
+                               url: URL(string: "https://\(entry.dns):7443"), lan: [lan])
+        WakeOnLAN.cacheOnlinePeers([peer], to: scope)
+        offline.loadPreferences()
+        XCTAssertEqual(offline.payload([]).first?["deviceId"] as? String, deviceId)
+        var other = fixture(scope: dir.appendingPathComponent("second.json"))
+        other.loadPreferences()
+        XCTAssertNil(other.payload([offline.peers[0].desktop]).first?["deviceId"])
+        var untrusted = fixture(scope: scope, trusted: false)
+        untrusted.loadPreferences()
+        XCTAssertNil(untrusted.payload([offline.peers[0].desktop]).first?["deviceId"])
+    }
+
+    @MainActor
+    func testStatusKeepsAccountSummaryLocalAndAdvertisesDeviceID() {
+        let host = HostController()
+        host.mesh = fixture(scope: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        func status(local: Bool, direct: Bool) -> [String: Any] {
+            let request = HostRequest(method: "GET", path: "/api/status", body: Data(), local: local,
+                                      direct: direct, directToken: nil, clientIP: nil, hostHeader: nil)
+            return host.buildStatusPayload(request, sessions: [],
+                                           system: .init(screenRecording: false, launchAtLogin: false))
+        }
+        let local = status(local: true, direct: false)
+        let deviceId = local["deviceId"] as? String
+        XCTAssertTrue(SettingsStore.isValidDeviceID(deviceId))
+        XCTAssertEqual((local["accountSummary"] as? [String: Any])?["peers"] as? Int, 1)
+        for direct in [true, false] {
+            let remote = status(local: false, direct: direct)
+            XCTAssertEqual(remote["deviceId"] as? String, deviceId)
+            XCTAssertNil(remote["accountSummary"])
+            XCTAssertNil((remote["direct"] as? [String: Any])?["token"])
+        }
+    }
+
     @MainActor
     func testRefreshPreservesReachabilityWhileCheckingSameTarget() async {
         let host = HostController()

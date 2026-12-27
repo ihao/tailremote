@@ -28,6 +28,9 @@ extension HostController {
                 "deviceType": Self.localDeviceType,
                 "viewing": media.hasViewer(address: req.clientIP),
             ]
+            if let deviceId = Self.localDeviceID {
+                devicePayload["deviceId"] = deviceId
+            }
             if !req.direct {
                 devicePayload["lan"] = WakeOnLAN.activeLANInterfaces().map(\.dictionary)
             }
@@ -65,6 +68,7 @@ extension HostController {
             "networkError": networkError as Any, "displayError": displayError as Any,
             "screenRecording": system.screenRecording,
             "accessibility": AXIsProcessTrusted(),
+            "stylus": true,
             "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),
@@ -78,6 +82,9 @@ extension HostController {
                 "hosted": mesh.hosted, "trusted": mesh.trusted, "peers": mesh.peers.count,
                 "https": mesh.nativeHTTPS
             ] as [String: Any]
+        }
+        if let deviceId = Self.localDeviceID {
+            status["deviceId"] = deviceId
         }
         if !req.direct {
             let wakeable = wakeablePeersPayload(localLANs: localLANs)

@@ -2,6 +2,8 @@
 
 [ahao](https://github.com/ihao/tailremote/tree/ahao) 维护独立 macOS 主机。[main](https://github.com/ihao/tailremote/tree/main) 由仓库所有者定期从官方同步。初始改动基于 [TailRemote v2.5.0](https://github.com/LewisOrton/tailremote/releases/tag/v2.5.0)，保留上游历史和 AGPL v3 许可。定制功能集中在 macOS。Windows、Linux 主机及 Web 查看器继续跟随上游。
 
+当前同步到 [main 的 v2.5.1 提交](https://github.com/ihao/tailremote/commit/aeb64bb4d9c464598ba08d858b5579ca5a609117)，本地构建号为 25101。支持上游的局域网设备标识 `deviceId`。设备列表按当前账号和 Tailscale 节点识别设备，旧版主机没有提供 `deviceId` 时仍可显示和配对。网页版已移除唤醒列表，Mac 主窗口仍保留唤醒功能。
+
 ## 使用
 
 1. 启动 TailRemote · Headscale。需要录屏或控制时为此应用授权。菜单栏主机在窗口关闭后仍运行，⌘Q 退出。登录项、可选解锁组件、钥匙串及本机管理接口独立，管理服务只绑定回环 TCP 17582。避免两套主机同时占用同一共享端口。

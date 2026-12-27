@@ -134,9 +134,10 @@ enum HeadscaleChecks {
             })
         precondition(localSent)
         let baseURL = online.node!.url!
+        let deviceId = UUID().uuidString.lowercased()
         let data = try JSONSerialization.data(
             withJSONObject: [
-                "service": "tailremote", "name": "host-5",
+                "service": "tailremote", "name": "host-5", "deviceId": deviceId,
                 "deviceType": "desktop", "lan": [adapter.dictionary], "viewing": true,
             ] as [String: Any])
         let response = HTTPURLResponse(url: baseURL, statusCode: 200, httpVersion: nil, headerFields: nil)!
@@ -146,12 +147,22 @@ enum HeadscaleChecks {
         online.applyHTTPS(https)
         let payload = mesh.payload([online.desktop, asleep.desktop])
         let row = payload.first(where: { $0["id"] as? String == "5" })!
+        precondition(row["deviceId"] as? String == deviceId)
+        precondition(payload.filter { $0["deviceId"] != nil }.count == 1)
         precondition(payload.count == 5 && row["latencyMs"] as? Int == 14 && row["viewing"] as? Bool == true)
         precondition(row["networkPath"] as? String == "relay:test" && row["url"] as? String == baseURL.absoluteString)
         precondition(payload.first(where: { $0["id"] as? String == "7" })?["url"] as? String == "")
         precondition(online.desktop.lan == [adapter] && !online.desktop.canWake)
         WakeOnLAN.cacheOnlinePeers([online.desktop], to: url)
         precondition(WakeOnLAN.loadCachedPeers(from: url)["5"]?.lan == [adapter])
+        precondition(WakeOnLAN.loadCachedPeers(from: url)["5"]?.deviceId == deviceId)
+        let legacy = DesktopPeer(id: online.id, name: online.name, available: true, url: baseURL, lan: [adapter])
+        WakeOnLAN.cacheOnlinePeers([legacy], to: url)
+        precondition(WakeOnLAN.loadCachedPeers(from: url)["5"]?.deviceId == deviceId)
+        let moved = DesktopPeer(id: online.id, name: online.name, available: true,
+                                url: URL(string: "https://moved.example.test:7443"), lan: [adapter])
+        WakeOnLAN.cacheOnlinePeers([moved], to: url)
+        precondition(WakeOnLAN.loadCachedPeers(from: url)["5"]?.deviceId == nil)
         online.preferences = prefs["7"]!
         online.service = .direct
         precondition(online.url?.port == 8765 && !online.matchesTarget(mesh.peers.first(where: { $0.id == "5" })!))

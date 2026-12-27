@@ -33,6 +33,8 @@ struct MeshEntry: Identifiable, Equatable, Sendable {
     var latencyMs: Int?
     var viewing = false
     var advertisedName: String?
+    // TailRemote's advertised ID is metadata. The scoped Tailscale node remains the row identity.
+    var deviceId: String?
     var deviceType: String?
     var lan: [LANInterface] = []
 
@@ -119,6 +121,7 @@ struct Mesh: Sendable, Equatable {
             if let record = cached[id], record.dns == peers[i].dns {
                 peers[i].lan = record.lan
                 peers[i].advertisedName = record.hostName ?? peers[i].advertisedName
+                peers[i].deviceId = record.deviceId
                 peers[i].deviceType = record.deviceType
             }
         }
@@ -342,6 +345,7 @@ extension MeshEntry {
         else { return }
         service = .https
         advertisedName = parsed.hostName.map(MeshDiscovery.label)
+        deviceId = parsed.deviceId ?? deviceId
         deviceType = parsed.deviceType
         latencyMs = parsed.latencyMs
         viewing = parsed.viewing
@@ -360,7 +364,7 @@ extension MeshEntry {
         let displayName = PeerDiscovery.resolvePeerDisplayName(
             hostName: advertisedName ?? name, dnsName: dns, tailscaleHostName: node?.HostName)
         var row = DesktopPeer(
-            id: id, name: displayName.isEmpty ? name : MeshDiscovery.label(displayName),
+            id: id, deviceId: deviceId, name: displayName.isEmpty ? name : MeshDiscovery.label(displayName),
             hostName: advertisedName ?? name, available: service.available,
             latencyMs: latencyMs, networkPath: networkPath, viewing: viewing, deviceType: deviceType ?? icon, url: url,
             lan: preferences.manualLAN.map { [$0] } ?? lan, lastSeen: PeerDiscovery.parseRFC3339(node?.LastSeen))

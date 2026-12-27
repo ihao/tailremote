@@ -747,14 +747,7 @@ final class HubViewModel {
         viewingEpoch &+= 1
         peerViewingUpdates[id] = (viewing, viewingEpoch)
         guard let idx = peers.firstIndex(where: { $0.id == id }), peers[idx].viewing != viewing else { return }
-        let p = peers[idx]
-        if p.mesh != nil {peers[idx].viewing=viewing;onPeersUpdated(peers);return}
-        peers[idx] = DesktopPeer(
-            id: p.id, name: p.name, available: p.available,
-            latencyMs: p.latencyMs, networkPath: p.networkPath,
-            viewing: viewing, deviceType: p.deviceType, url: p.url,
-            lan: p.lan, lastSeen: p.lastSeen
-        )
+        peers[idx].viewing = viewing
         onPeersUpdated(peers)
     }
 
@@ -836,8 +829,8 @@ final class HubViewModel {
                 guard let self else { return }
                 self.wakingPeerIDs.removeAll { $0 == peerID }
                 switch wakeResult {
-                case .success(let result):
-                    let msg = AppLanguage.shared.t("devices.wakeSentVia", ["host": result.via])
+                case .success:
+                    let msg = AppLanguage.shared.t("devices.waking")
                     self.peerWakeFeedback[peerID] = WakeFeedback(message: msg, isError: false)
                     let work = DispatchWorkItem { [weak self] in
                         guard let self else { return }
